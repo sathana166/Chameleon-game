@@ -242,18 +242,6 @@ const tongueZap = {
 const NODE_INTERACT_RADIUS = 88;
 const NODE_TOUCH_RADIUS = 34;
 
-const level1 = {
-  active: true,
-  completed: false,
-  step: 0, // 0: Movement, 1: Pigment, 2: Link Node Pair, 3: String Division 3:2
-  distanceWalked: 0,
-  didJump: false,
-  didShiftPigment: false,
-  didLinkPair: false,
-  didLockRatio: false,
-  completeDelayTimer: 0,
-};
-
 /**
  * Level definitions with explicit objectives, required ratios, and unstable floor tiles.
  */
@@ -484,6 +472,21 @@ function getCurrentTarget() {
   return list[ratioChallenge.index % list.length];
 }
 
+const UNSTABLE_COLLAPSE_SECONDS = 2.0;
+const UNSTABLE_RESPAWN_SECONDS = 3.0;
+
+/**
+ * Camouflage predator eye pairs tucked into shadowed jungle canopy, trunks, and bushes.
+ */
+const PREDATOR_EYES = [
+  { id: 'canopy-left', x: 106, y: 98, size: 1.0, trackRange: 400, targetRange: 255, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 1.8, warnSoundCooldown: 0, warnPop: 0, bgTint: '#144c3c' },
+  { id: 'canopy-right', x: 854, y: 98, size: 1.0, trackRange: 400, targetRange: 255, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 3.1, warnSoundCooldown: 0, warnPop: 0, bgTint: '#144c3c' },
+  { id: 'trunk-left', x: 64, y: 294, size: 0.92, trackRange: 360, targetRange: 220, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 2.4, warnSoundCooldown: 0, warnPop: 0, bgTint: '#2b1b13' },
+  { id: 'trunk-right', x: 896, y: 292, size: 0.92, trackRange: 360, targetRange: 220, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 3.9, warnSoundCooldown: 0, warnPop: 0, bgTint: '#2b1b13' },
+  { id: 'bush-left', x: 172, y: 422, size: 0.88, trackRange: 340, targetRange: 210, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 1.4, warnSoundCooldown: 0, warnPop: 0, bgTint: '#114438' },
+  { id: 'bush-right', x: 792, y: 420, size: 0.88, trackRange: 340, targetRange: 210, state: 'hidden', alert: 0, lookX: 0, lookY: 0, blinkTimer: 2.7, warnSoundCooldown: 0, warnPop: 0, bgTint: '#114438' },
+];
+
 function initUnstableTiles(level) {
   unstableTiles = (level.unstableCols || []).map((col) => ({
     col,
@@ -494,9 +497,12 @@ function initUnstableTiles(level) {
     state: 'solid', // 'solid' | 'shaking' | 'broken'
     timer: 0,
     shakeX: 0,
+    shakeY: 0,
     fallY: 0,
     alpha: 1,
     crumbleTimer: 0,
+    warnHalfPlayed: false,
+    warnFinalPlayed: false,
   }));
 }
 
@@ -516,16 +522,16 @@ function isFloorSolidUnderFootSpan(leftX, rightX) {
   return false;
 }
 
-function playTileCrackSound() {
+function playTileCrackSound(pitch = 160) {
   const ctx = ensureAudioContext();
   if (!ctx) return;
   const now = ctx.currentTime;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(160, now);
-  osc.frequency.exponentialRampToValueAtTime(72, now + 0.09);
-  gain.gain.setValueAtTime(0.08, now);
+  osc.frequency.setValueAtTime(pitch, now);
+  osc.frequency.exponentialRampToValueAtTime(pitch * 0.45, now + 0.09);
+  gain.gain.setValueAtTime(0.075, now);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
   osc.connect(gain);
   gain.connect(ctx.destination);
@@ -541,13 +547,41 @@ function playTileBreakSound() {
   const gain = ctx.createGain();
   osc.type = 'triangle';
   osc.frequency.setValueAtTime(135, now);
-  osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
-  gain.gain.setValueAtTime(0.14, now);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+  osc.frequency.exponentialRampToValueAtTime(42, now + 0.25);
+  gain.gain.setValueAtTime(0.15, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.27);
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start(now);
-  osc.stop(now + 0.25);
+  osc.stop(now + 0.28);
+}
+
+function playPredatorWarningSound(pan = 0) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(195, now);
+  osc.frequency.exponentialRampToValueAtTime(290, now + 0.12);
+  osc.frequency.exponentialRampToValueAtTime(220, now + 0.22);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.065, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+
+  osc.connect(gain);
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(Math.max(-0.8, Math.min(0.8, pan)), now);
+    gain.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    gain.connect(ctx.destination);
+  }
+  osc.start(now);
+  osc.stop(now + 0.26);
 }
 
 function updateUnstableTiles(dt) {
@@ -555,45 +589,132 @@ function updateUnstableTiles(dt) {
 
   for (const tile of unstableTiles) {
     if (tile.state === 'solid') {
-      // Trigger crack & shake when the chameleon stands on top of this unstable tile
       const standingOnFloor = p.grounded && p.groundPlatform && p.groundPlatform.id === 'ground-floor';
       if (game.state === GameState.PLAYING && standingOnFloor) {
-        const overlapsTile = p.x + p.w * 0.35 > tile.x && p.x - p.w * 0.35 < tile.x + tile.w;
+        const overlapsTile = p.x + p.w * 0.32 > tile.x && p.x - p.w * 0.32 < tile.x + tile.w;
         if (overlapsTile) {
           tile.state = 'shaking';
-          tile.timer = 0.65;
+          tile.timer = UNSTABLE_COLLAPSE_SECONDS;
           tile.crumbleTimer = 0;
-          playTileCrackSound();
-          spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 4, '#ffe599', 65, 32);
+          tile.warnHalfPlayed = false;
+          tile.warnFinalPlayed = false;
+          playTileCrackSound(160);
+          spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 5, '#ffe599', 70, 34);
+          spawnFloatingText(tile.x + tile.w * 0.5, tile.y - 16, 'CRACK!', '#ffcf66');
         }
       }
     } else if (tile.state === 'shaking') {
       tile.timer -= dt;
-      tile.shakeX = Math.sin(game.time * 58) * 3.2;
+      const progress = Math.max(0, Math.min(1, 1 - tile.timer / UNSTABLE_COLLAPSE_SECONDS));
+
+      // Escalating tremor frequency & amplitude as collapse nears
+      const shakeFreq = 26 + progress * 56;
+      const shakeAmp = 1.4 + progress * 3.8;
+      tile.shakeX = Math.sin(game.time * shakeFreq) * shakeAmp;
+      tile.shakeY = Math.cos(game.time * shakeFreq * 1.3) * (0.4 + progress * 1.1);
+
+      // Faster falling crumble dust as warning intensifies
       tile.crumbleTimer -= dt;
       if (tile.crumbleTimer <= 0) {
-        tile.crumbleTimer = 0.14;
-        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + tile.h * 0.6, 2, '#d4a359', 45, 10);
+        tile.crumbleTimer = Math.max(0.055, 0.24 - progress * 0.17);
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + tile.h * 0.72, progress > 0.6 ? 3 : 1, progress > 0.65 ? '#ff9d5c' : '#d4a359', 48, 12);
       }
+
+      // Escalating audio warning ticks at 1.0s and 0.45s left
+      if (!tile.warnHalfPlayed && tile.timer <= 1.0) {
+        tile.warnHalfPlayed = true;
+        playTileCrackSound(205);
+      }
+      if (!tile.warnFinalPlayed && tile.timer <= 0.45) {
+        tile.warnFinalPlayed = true;
+        playTileCrackSound(260);
+      }
+
       if (tile.timer <= 0) {
         tile.state = 'broken';
-        tile.timer = 2.8;
+        tile.timer = UNSTABLE_RESPAWN_SECONDS;
         tile.shakeX = 0;
+        tile.shakeY = 0;
         tile.fallY = 0;
         tile.alpha = 1;
         playTileBreakSound();
-        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 12, 8, '#e6b873', 95, 45);
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 12, 11, '#e6b873', 110, 48);
+        spawnRippleRing(tile.x + tile.w * 0.5, tile.y + 10, '#ff8d52', 42);
+
+        // Immediately release the chameleon if standing over this collapsed tile
+        if (p.grounded && p.groundPlatform && p.groundPlatform.id === 'ground-floor') {
+          if (!isFloorSolidUnderFootSpan(p.x - p.w * 0.5 + 7, p.x + p.w * 0.5 - 7)) {
+            p.grounded = false;
+            p.groundPlatform = null;
+            p.vy = Math.max(p.vy, 65);
+          }
+        }
       }
     } else if (tile.state === 'broken') {
-      tile.fallY += 260 * dt;
-      tile.alpha = Math.max(0, tile.alpha - dt * 2.2);
+      tile.fallY += 280 * dt;
+      tile.alpha = Math.max(0, tile.alpha - dt * 2.1);
       tile.timer -= dt;
       if (tile.timer <= 0) {
         tile.state = 'solid';
         tile.fallY = 0;
         tile.alpha = 1;
-        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 5, '#b8ff9e', 70, 38);
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 6, '#b8ff9e', 75, 42);
       }
+    }
+  }
+}
+
+function updatePredatorEyes(dt) {
+  const p = game.player;
+  const px = p.x;
+  const py = p.y - p.h * 0.5;
+  const isPlaying = game.state === GameState.PLAYING;
+
+  for (const eye of PREDATOR_EYES) {
+    eye.blinkTimer -= dt;
+    eye.warnSoundCooldown = Math.max(0, eye.warnSoundCooldown - dt);
+    eye.warnPop = Math.max(0, eye.warnPop - dt * 2.5);
+
+    const dx = px - eye.x;
+    const dy = py - eye.y;
+    const dist = Math.hypot(dx, dy);
+
+    const prevState = eye.state;
+    if (isPlaying && dist <= eye.targetRange) {
+      eye.state = 'targeting';
+      eye.alert = Math.min(1, eye.alert + dt * 1.15);
+      if (prevState !== 'targeting') {
+        eye.warnPop = 1;
+        if (eye.warnSoundCooldown <= 0) {
+          eye.warnSoundCooldown = 2.6;
+          playPredatorWarningSound((eye.x - GAME_WIDTH / 2) / (GAME_WIDTH / 2));
+        }
+      }
+    } else if (isPlaying && dist <= eye.trackRange) {
+      eye.state = 'tracking';
+      eye.alert = Math.max(0, eye.alert - dt * 0.85);
+    } else {
+      eye.state = 'hidden';
+      eye.alert = Math.max(0, eye.alert - dt * 1.1);
+    }
+
+    // Smoothly track the player's position with pupil offset, or drift gently when idle
+    let desiredX = Math.sin(game.time * 0.65 + eye.x * 0.03) * 2.8;
+    let desiredY = Math.cos(game.time * 0.45 + eye.y * 0.04) * 1.2;
+    if (eye.state !== 'hidden' && dist > 1) {
+      desiredX = (dx / dist) * 4.2;
+      desiredY = (dy / dist) * 2.6;
+    }
+
+    const followSpeed = eye.state === 'targeting' ? 14 : eye.state === 'tracking' ? 8 : 2.5;
+    eye.lookX += (desiredX - eye.lookX) * Math.min(1, dt * followSpeed);
+    eye.lookY += (desiredY - eye.lookY) * Math.min(1, dt * followSpeed);
+
+    // Occasional camouflaged blink (never blink while actively targeting!)
+    if (eye.state !== 'targeting' && eye.blinkTimer < -0.15) {
+      eye.blinkTimer = 2.4 + Math.random() * 2.8;
+    } else if (eye.state === 'targeting' && eye.blinkTimer < 0.2) {
+      eye.blinkTimer = 1.8;
     }
   }
 }
@@ -2006,7 +2127,7 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
 
     if (p.vy >= 0 && prevBottom <= platTop + 8 && p.y >= platTop) {
       // Allow falling cleanly through broken unstable floor tiles!
-      if (plat.id === 'ground-floor' && !isFloorSolidUnderFootSpan(p.x - halfW + 4, p.x + halfW - 4)) {
+      if (plat.id === 'ground-floor' && !isFloorSolidUnderFootSpan(p.x - halfW + 7, p.x + halfW - 7)) {
         continue;
       }
       p.y = platTop;
@@ -2163,6 +2284,7 @@ function update(dt) {
   updateFxParticles(dt);
   updateVines(dt);
   updateUnstableTiles(dt);
+  updatePredatorEyes(dt);
   updateMonochord(dt);
   updatePigmentNodes(dt);
   updateRatioChallenge(dt);
@@ -3259,16 +3381,22 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
 function drawUnstableGroundTile(ctx, tile) {
   ctx.save();
 
+  const progress = tile.state === 'shaking' ? Math.max(0, Math.min(1, 1 - tile.timer / UNSTABLE_COLLAPSE_SECONDS)) : 0;
+  const flashOn = tile.state === 'shaking' && Math.sin(game.time * (14 + progress * 34)) > 0;
+
   if (tile.state === 'broken') {
     // Faint dashed ghost outline counting down until respawn
-    const respawnProgress = 1 - Math.max(0, tile.timer / 2.8);
+    const respawnProgress = 1 - Math.max(0, tile.timer / UNSTABLE_RESPAWN_SECONDS);
     ctx.setLineDash([5, 5]);
-    ctx.strokeStyle = `rgba(255, 224, 128, ${(0.25 + respawnProgress * 0.55).toFixed(3)})`;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(255, 224, 128, ${(0.25 + respawnProgress * 0.6).toFixed(3)})`;
+    ctx.lineWidth = 2.2;
     ctx.strokeRect(tile.x + 2, tile.y + 2, tile.w - 4, tile.h - 4);
     ctx.setLineDash([]);
 
-    // Draw falling crumbling tile fragment if still fading
+    // Draw tiny progress bar showing tile reforming
+    ctx.fillStyle = 'rgba(184, 255, 158, 0.5)';
+    ctx.fillRect(tile.x + 6, tile.y + tile.h - 6, (tile.w - 12) * respawnProgress, 3);
+
     if (tile.alpha > 0.04) {
       ctx.globalAlpha = tile.alpha;
       ctx.translate(0, tile.fallY);
@@ -3277,17 +3405,31 @@ function drawUnstableGroundTile(ctx, tile) {
       return;
     }
   } else if (tile.state === 'shaking') {
-    ctx.translate(tile.shakeX, 0);
+    ctx.translate(tile.shakeX, tile.shakeY);
+
+    // Pulsing danger glow around unstable tile prior to collapse
+    const glowAlpha = 0.25 + progress * 0.45 + (flashOn ? 0.2 : 0);
+    ctx.fillStyle = progress > 0.65
+      ? `rgba(255, 76, 56, ${glowAlpha.toFixed(3)})`
+      : `rgba(255, 178, 60, ${glowAlpha.toFixed(3)})`;
+    drawRoundedRect(ctx, tile.x - 4, tile.y - 4, tile.w + 8, tile.h + 8, 6);
+    ctx.fill();
   }
 
   const { x, y, w, h } = tile;
 
-  // Warm cracked amber-clay unstable tile body
+  // Warm cracked clay tile body shifting amber -> orange -> red-warning
   const tGrad = ctx.createLinearGradient(x, y, x, y + h);
   if (tile.state === 'shaking') {
-    tGrad.addColorStop(0, '#ffae52');
-    tGrad.addColorStop(0.65, '#d46628');
-    tGrad.addColorStop(1, '#8c3518');
+    if (progress > 0.68 && flashOn) {
+      tGrad.addColorStop(0, '#ff6d59');
+      tGrad.addColorStop(0.65, '#c93326');
+      tGrad.addColorStop(1, '#7a1919');
+    } else {
+      tGrad.addColorStop(0, '#ffb859');
+      tGrad.addColorStop(0.65, '#d46628');
+      tGrad.addColorStop(1, '#8c3518');
+    }
   } else {
     tGrad.addColorStop(0, '#c28c4e');
     tGrad.addColorStop(0.65, '#915f2e');
@@ -3296,22 +3438,27 @@ function drawUnstableGroundTile(ctx, tile) {
   ctx.fillStyle = tGrad;
   ctx.fillRect(x, y, w, h);
 
-  // Subtle warning moss/amber cap
+  // Warning moss/amber/red turf cap
   ctx.beginPath();
   ctx.moveTo(x, y);
   ctx.lineTo(x + w, y);
   ctx.lineTo(x + w, y + 11);
   ctx.quadraticCurveTo(x + w * 0.5, y + 19, x, y + 11);
   ctx.closePath();
-  ctx.fillStyle = tile.state === 'shaking' ? '#ff7d47' : '#d8df54';
+  ctx.fillStyle =
+    tile.state === 'shaking'
+      ? progress > 0.68
+        ? '#ff5544'
+        : '#ff9642'
+      : '#d8df54';
   ctx.fill();
   ctx.lineWidth = 2.4;
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  // Crisp cartoon fracture cracks signaling "unstable!"
+  // Multi-stage expanding cartoon fracture cracks
   ctx.strokeStyle = OUTLINE_COLOR;
-  ctx.lineWidth = tile.state === 'shaking' ? 2.8 : 2.1;
+  ctx.lineWidth = tile.state === 'shaking' ? 2.4 + progress * 1.4 : 2.1;
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(x + 12, y + 8);
@@ -3320,7 +3467,43 @@ function drawUnstableGroundTile(ctx, tile) {
   ctx.moveTo(x + 19, y + 22);
   ctx.lineTo(x + 31, y + 28);
   ctx.lineTo(x + 36, y + 40);
+
+  if (tile.state === 'shaking' && progress > 0.35) {
+    ctx.moveTo(x + 34, y + 8);
+    ctx.lineTo(x + 28, y + 18);
+    ctx.lineTo(x + 19, y + 22);
+  }
+  if (tile.state === 'shaking' && progress > 0.68) {
+    ctx.moveTo(x + 6, y + 30);
+    ctx.lineTo(x + 15, y + 34);
+    ctx.moveTo(x + 31, y + 28);
+    ctx.lineTo(x + 42, y + 24);
+  }
   ctx.stroke();
+
+  // Crisp countdown fuse bar & timer readout right on top while collapsing!
+  if (tile.state === 'shaking') {
+    const remaining = Math.max(0, 1 - progress);
+    drawRoundedRect(ctx, x + 4, y - 8, w - 8, 5, 3);
+    ctx.fillStyle = 'rgba(17, 43, 47, 0.72)';
+    ctx.fill();
+
+    if (remaining > 0.02) {
+      drawRoundedRect(ctx, x + 5, y - 7, Math.max(2, (w - 10) * remaining), 3, 2);
+      ctx.fillStyle = progress > 0.68 ? '#ff5447' : progress > 0.35 ? '#ffb038' : '#ffe97a';
+      ctx.fill();
+    }
+
+    ctx.font = '700 10px "Fredoka", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    const label = `${Math.max(0.1, tile.timer).toFixed(1)}s`;
+    ctx.strokeText(label, x + w * 0.5, y - 10);
+    ctx.fillStyle = progress > 0.68 ? '#ff8b7d' : '#fff4a8';
+    ctx.fillText(label, x + w * 0.5, y - 10);
+  }
 
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.lineWidth = 2.6;
@@ -3861,6 +4044,159 @@ function drawLevel1Hints(ctx, t) {
 /*                             Render & Main Loop                             */
 /* -------------------------------------------------------------------------- */
 
+function drawPredatorEyes(ctx, t) {
+  for (const eye of PREDATOR_EYES) {
+    const isHidden = eye.state === 'hidden';
+    const isTargeting = eye.state === 'targeting';
+    const isBlinking = eye.blinkTimer < 0 && !isTargeting;
+    const openness = isBlinking ? 0.12 : isHidden ? 0.58 : isTargeting ? 1.1 : 0.92;
+    const s = eye.size;
+
+    ctx.save();
+    ctx.translate(eye.x, eye.y);
+    ctx.scale(s, s);
+
+    // Subtle shadowed foliage hollow so eyes camouflage naturally into the jungle
+    ctx.fillStyle = eye.bgTint;
+    ctx.globalAlpha = isHidden ? 0.58 : 0.82;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 25, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft predator glow aura when tracking or targeting
+    if (!isHidden) {
+      const pulse = 0.5 + Math.sin(t * (isTargeting ? 12 : 4)) * 0.28;
+      ctx.globalAlpha = (isTargeting ? 0.34 + eye.alert * 0.25 : 0.2) * (0.7 + pulse * 0.4);
+      ctx.fillStyle = isTargeting ? (eye.alert > 0.55 ? '#ff3f34' : '#ffaa2b') : '#dfff58';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 29, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Iris color blends smoothly from camouflaged lime -> glowing amber -> fierce crimson
+    const irisColor = isTargeting
+      ? eye.alert > 0.58
+        ? '#ff5142'
+        : '#ffb830'
+      : isHidden
+        ? '#a7d94e'
+        : '#ffe94d';
+
+    ctx.globalAlpha = isHidden ? 0.62 : 1;
+
+    for (const side of [-1, 1]) {
+      const ex = side * 10.5;
+      ctx.save();
+      ctx.translate(ex, 0);
+
+      // Almond cartoon predator eye shape
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7.8, Math.max(1.2, 5.8 * openness), side * -0.18, 0, Math.PI * 2);
+      ctx.fillStyle = irisColor;
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = OUTLINE_COLOR;
+      ctx.stroke();
+
+      // Sharp vertical reptile slit pupil tracking the player!
+      if (!isBlinking) {
+        const px = Math.max(-3.6, Math.min(3.6, eye.lookX * 0.85));
+        const py = Math.max(-2.2, Math.min(2.2, eye.lookY * 0.65));
+        const pupilW = isTargeting ? 1.7 + Math.sin(t * 14) * 0.2 : 2.3;
+        ctx.fillStyle = '#0d1414';
+        ctx.beginPath();
+        ctx.ellipse(px, py, pupilW, Math.max(1.2, 4.4 * openness), 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Glint highlight
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px + 1.2, py - 1.4, 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Fierce furrowed upper brow sloping downward toward the center when targeting
+      if (isTargeting) {
+        ctx.strokeStyle = '#112b2f';
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(side * 7.5, -6.4);
+        ctx.lineTo(side * -7.5, -2.0);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+}
+
+function drawPredatorWarnings(ctx, t) {
+  if (game.state !== GameState.PLAYING) return;
+
+  const p = game.player;
+  const px = p.x;
+  const py = p.y - p.h * 0.5;
+
+  for (const eye of PREDATOR_EYES) {
+    if (eye.state !== 'targeting' && eye.alert <= 0.08) continue;
+
+    const isFull = eye.alert > 0.6;
+    const warnColor = isFull ? '#ff4638' : '#ffb830';
+    const pulse = 0.5 + Math.sin(t * 14) * 0.5;
+
+    ctx.save();
+
+    // Expanding target-lock warning ring around the predator eyes
+    const ringR = 22 + pulse * 10;
+    ctx.globalAlpha = Math.max(0.18, eye.alert * 0.72);
+    ctx.strokeStyle = warnColor;
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([5, 4]);
+    ctx.lineDashOffset = -t * 28;
+    ctx.beginPath();
+    ctx.arc(eye.x, eye.y, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Faint tracking sightline cone toward the player
+    ctx.globalAlpha = Math.max(0.12, eye.alert * 0.48);
+    ctx.strokeStyle = warnColor;
+    ctx.lineWidth = isFull ? 2.4 : 1.8;
+    ctx.setLineDash([7, 7]);
+    ctx.lineDashOffset = -t * 42;
+    ctx.beginPath();
+    ctx.moveTo(eye.x, eye.y);
+    ctx.lineTo(px, py);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Popping '!' warning badge above targeting eyes
+    const popScale = 1 + eye.warnPop * 0.45;
+    const badgeY = eye.y - 24 + Math.sin(t * 10) * 1.6;
+    ctx.globalAlpha = Math.min(1, 0.55 + eye.alert * 0.45);
+    ctx.translate(eye.x, badgeY);
+    ctx.scale(popScale, popScale);
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.fillStyle = warnColor;
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fffef5';
+    ctx.font = '700 13px "Fredoka", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, 0.5);
+
+    ctx.restore();
+  }
+}
+
 function render() {
   const { ctx, time } = game;
   if (!ctx) return;
@@ -3868,6 +4204,7 @@ function render() {
   drawSkyAndSunbeams(ctx, time);
   drawDistantHillsAndWaterfall(ctx, time);
   drawJungleTrees(ctx, time);
+  drawPredatorEyes(ctx, time);
   drawVines(ctx, time);
 
   for (const plat of PLATFORMS) {
@@ -3878,6 +4215,7 @@ function render() {
   drawPigmentNodesAndLinks(ctx, time);
   drawFxParticles(ctx);
   drawChameleon(ctx, game.player, time);
+  drawPredatorWarnings(ctx, time);
   drawLevel1Hints(ctx, time);
   drawPollenAndButterflies(ctx, time);
   drawForegroundFoliage(ctx, time);
