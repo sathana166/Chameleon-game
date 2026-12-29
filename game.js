@@ -146,6 +146,7 @@ const KNOWN_RATIOS = Object.freeze([
   { a: 5, b: 4, name: 'Maj 3rd' },
   { a: 6, b: 5, name: 'Min 3rd' },
   { a: 5, b: 3, name: 'Maj 6th' },
+  { a: 7, b: 5, name: 'Tritone' },
   { a: 5, b: 2, name: 'Maj 10th' },
   { a: 4, b: 1, name: '2 Octaves' },
 ]);
@@ -263,14 +264,17 @@ const LEVELS = Object.freeze([
     id: 2,
     badge: 'LVL 2',
     name: 'Canopy Echoes',
-    requiredPairs: 2,
+    requiredPairs: 4,
     requiredRatios: [
+      { a: 5, b: 3, ratio: 5 / 8, label: '5 : 3', name: 'Maj 6th', fraction: '5/8 | 3/8', tolerance: 0.018 },
+      { a: 5, b: 4, ratio: 5 / 9, label: '5 : 4', name: 'Maj 3rd', fraction: '5/9 | 4/9', tolerance: 0.018 },
+      { a: 7, b: 5, ratio: 7 / 12, label: '7 : 5', name: 'Tritone', fraction: '7/12 | 5/12', tolerance: 0.018 },
       { a: 4, b: 3, ratio: 4 / 7, label: '4 : 3', name: 'Fourth', fraction: '4/7 | 3/7', tolerance: 0.018 },
-      { a: 2, b: 1, ratio: 2 / 3, label: '2 : 1', name: 'Octave', fraction: '2/3 | 1/3', tolerance: 0.018 },
-      { a: 3, b: 1, ratio: 3 / 4, label: '3 : 1', name: 'Twelfth', fraction: '3/4 | 1/4', tolerance: 0.018 },
     ],
     unstableCols: [4, 8, 11, 15],
-    introText: 'Bravo! You conquered the unstable Canopy Echoes and harmonized every ratio!',
+    unstablePlatformIds: ['left-stone', 'right-stone', 'left-mid', 'right-mid'],
+    predatorMultiplier: 1.35,
+    introText: 'Bravo! You conquered the unstable Canopy Echoes, linked all 4 pigment pairs, and mastered complex ratios!',
   },
 ]);
 
@@ -284,6 +288,76 @@ const levelState = {
 };
 
 let unstableTiles = [];
+let unstablePlatforms = new Map();
+
+function initUnstablePlatforms(level) {
+  unstablePlatforms = new Map();
+  for (const id of level.unstablePlatformIds || []) {
+    unstablePlatforms.set(id, {
+      id,
+      state: 'solid', // 'solid' | 'shaking' | 'broken'
+      timer: 0,
+      shakeX: 0,
+      fallY: 0,
+      alpha: 1,
+      crumbleTimer: 0,
+    });
+  }
+}
+
+function updateUnstablePlatforms(dt) {
+  const p = game.player;
+
+  for (const [id, up] of unstablePlatforms.entries()) {
+    const plat = PLATFORMS.find((pl) => pl.id === id);
+    if (!plat) continue;
+
+    if (up.state === 'solid') {
+      if (game.state === GameState.PLAYING && p.grounded && p.groundPlatform && p.groundPlatform.id === id) {
+        up.state = 'shaking';
+        up.timer = UNSTABLE_COLLAPSE_SECONDS;
+        up.crumbleTimer = 0;
+        playTileCrackSound(175);
+        spawnDustBurst(plat.x + plat.w * 0.5, plat.y + 4, 5, '#ffe599', 70, 34);
+        spawnFloatingText(plat.x + plat.w * 0.5, plat.y - 16, 'CRACK!', '#ffcf66');
+      }
+    } else if (up.state === 'shaking') {
+      up.timer -= dt;
+      const progress = Math.max(0, Math.min(1, 1 - up.timer / UNSTABLE_COLLAPSE_SECONDS));
+      up.shakeX = Math.sin(game.time * (28 + progress * 52)) * (1.4 + progress * 3.4);
+      up.crumbleTimer -= dt;
+      if (up.crumbleTimer <= 0) {
+        up.crumbleTimer = Math.max(0.06, 0.24 - progress * 0.16);
+        spawnDustBurst(plat.x + plat.w * 0.5, plat.y + plat.h * 0.7, 2, '#ffb038', 50, 14);
+      }
+
+      if (up.timer <= 0) {
+        up.state = 'broken';
+        up.timer = UNSTABLE_RESPAWN_SECONDS;
+        up.shakeX = 0;
+        up.fallY = 0;
+        up.alpha = 1;
+        playTileBreakSound();
+        spawnDustBurst(plat.x + plat.w * 0.5, plat.y + 10, 10, '#e6b873', 100, 45);
+        if (p.grounded && p.groundPlatform && p.groundPlatform.id === id) {
+          p.grounded = false;
+          p.groundPlatform = null;
+          p.vy = Math.max(p.vy, 65);
+        }
+      }
+    } else if (up.state === 'broken') {
+      up.fallY += 240 * dt;
+      up.alpha = Math.max(0, up.alpha - dt * 2.1);
+      up.timer -= dt;
+      if (up.timer <= 0) {
+        up.state = 'solid';
+        up.fallY = 0;
+        up.alpha = 1;
+        spawnDustBurst(plat.x + plat.w * 0.5, plat.y + 4, 6, '#b8ff9e', 75, 38);
+      }
+    }
+  }
+}
 
 const level1 = {
   active: true,
@@ -770,13 +844,14 @@ function updatePredatorEyes(dt) {
     }
   }
 
-  // Increasing predator threat system
+  // Increasing predator threat system (scales up in Level 2+)
   if (isPlaying) {
+    const mult = getCurrentLevel().predatorMultiplier || 1;
     let targetingPressure = 0;
     let trackingCount = 0;
     for (const eye of PREDATOR_EYES) {
       if (eye.state === 'targeting') {
-        targetingPressure += 18 + eye.alert * 18;
+        targetingPressure += (18 + eye.alert * 18) * mult;
       } else if (eye.state === 'tracking') {
         trackingCount += 1;
       }
@@ -1801,6 +1876,7 @@ function startLevel(index = 0) {
 
   const lvl = getCurrentLevel();
   initUnstableTiles(lvl);
+  initUnstablePlatforms(lvl);
   resetThreat();
   resetPlayerToPerch(true);
   resetPigmentPuzzle(false);
@@ -2222,6 +2298,10 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
     if (!overlapsX) continue;
 
     if (p.vy >= 0 && prevBottom <= platTop + 8 && p.y >= platTop) {
+      const up = unstablePlatforms.get(plat.id);
+      if (up && up.state === 'broken') {
+        continue;
+      }
       // Allow falling cleanly through broken unstable floor tiles!
       if (plat.id === 'ground-floor' && !isFloorSolidUnderFootSpan(p.x - halfW + 7, p.x + halfW - 7)) {
         continue;
@@ -2380,6 +2460,7 @@ function update(dt) {
   updateFxParticles(dt);
   updateVines(dt);
   updateUnstableTiles(dt);
+  updateUnstablePlatforms(dt);
   updatePredatorEyes(dt);
   updateMonochord(dt);
   updatePigmentNodes(dt);
@@ -3633,7 +3714,21 @@ function drawPlatform(ctx, plat, t) {
     return;
   }
 
+  const up = unstablePlatforms.get(plat.id);
   const { x, y, w, h, style, flowerSet } = plat;
+
+  if (up && up.state === 'broken') {
+    ctx.save();
+    const respawnProgress = 1 - Math.max(0, up.timer / UNSTABLE_RESPAWN_SECONDS);
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = `rgba(255, 224, 128, ${(0.25 + respawnProgress * 0.6).toFixed(3)})`;
+    ctx.lineWidth = 2.4;
+    drawRoundedRect(ctx, x, y, w, h, 14);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    if (up.alpha <= 0.04) return;
+  }
   const bodyColors =
     style === 'stone'
       ? { top: '#7f999d', mid: '#566f76', dark: '#3d5159' }
@@ -3642,6 +3737,19 @@ function drawPlatform(ctx, plat, t) {
         : { top: '#8f5b3a', mid: '#6e4229', dark: '#4f2e1c' };
 
   ctx.save();
+
+  if (up) {
+    if (up.state === 'broken') {
+      ctx.globalAlpha = up.alpha;
+      ctx.translate(0, up.fallY);
+    } else if (up.state === 'shaking') {
+      ctx.translate(up.shakeX, 0);
+      const progress = Math.max(0, Math.min(1, 1 - up.timer / UNSTABLE_COLLAPSE_SECONDS));
+      ctx.fillStyle = progress > 0.65 ? 'rgba(255, 76, 56, 0.35)' : 'rgba(255, 178, 60, 0.3)';
+      drawRoundedRect(ctx, x - 4, y - 4, w + 8, h + 8, 16);
+      ctx.fill();
+    }
+  }
 
   ctx.fillStyle = 'rgba(10, 34, 36, 0.24)';
   drawRoundedRect(ctx, x + 4, y + 8, w, h, style === 'island' ? 20 : 14);
