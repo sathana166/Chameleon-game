@@ -101,7 +101,7 @@
 
           <div class="tip-banner">
             <span class="tip-dot" aria-hidden="true"></span>
-            Connect all 4 matching pigment pairs to activate the full monochord &middot; <kbd>P</kbd>/<kbd>Esc</kbd> to pause
+            Walk the center island (or use <kbd>[</kbd>/<kbd>]</kbd>) to slide the bridge &amp; hit the target ratio &middot; <kbd>P</kbd>/<kbd>Esc</kbd> to pause
           </div>
 
           <div class="card-actions">
@@ -152,6 +152,20 @@
           <button type="button" class="hud-pill hud-icon-btn" id="hudHelpBtn" aria-label="Show instructions" title="Instructions">?</button>
           <button type="button" class="hud-pill hud-icon-btn" id="hudPauseBtn" aria-label="Pause game" title="Pause (P)">&#10074;&#10074;</button>
         </div>
+      </div>
+
+      <!-- Target Ratio Challenge Bar (centered in open sunlit clearing) -->
+      <div class="target-ratio-bar hidden" id="targetRatioBar" aria-live="polite">
+        <div class="target-group">
+          <span class="target-label">TARGET</span>
+          <strong class="target-value" id="targetRatioValue">3 : 2</strong>
+          <span class="target-name" id="targetRatioName">Fifth</span>
+        </div>
+        <div class="target-meter" aria-hidden="true">
+          <div class="target-meter-fill" id="targetMeterFill"></div>
+        </div>
+        <div class="target-hint" id="targetHint">Move Right &rarr;</div>
+        <div class="target-progress" id="targetProgress">0/6</div>
       </div>
 
       <!-- Pause Overlay -->

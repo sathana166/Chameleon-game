@@ -685,3 +685,97 @@ button.hud-pill:active {
   background: linear-gradient(180deg, #ff70b8 0%, #d93f93 100%);
   text-shadow: 0 0.12cqi 0 var(--ink);
 }
+
+/* Target Ratio Challenge Bar */
+.target-ratio-bar {
+  position: absolute;
+  top: 6.2cqi;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.9cqi;
+  padding: 0.48cqi 1.15cqi;
+  background: rgba(255, 252, 234, 0.94);
+  border: 0.24cqi solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 0.3cqi 0 var(--ink), 0 0.7cqi 1.4cqi rgba(6, 28, 32, 0.25);
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity 0.22s ease, transform 0.22s ease, background 0.22s ease;
+}
+
+.target-ratio-bar.matched {
+  background: linear-gradient(180deg, #fff59e 0%, #86f5a3 100%);
+  transform: translateX(-50%) scale(1.06);
+}
+
+.target-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5cqi;
+  font-family: var(--font-display);
+}
+
+.target-label {
+  font-size: clamp(8px, 0.95cqi, 10px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #3f6f70;
+}
+
+.target-value {
+  font-size: clamp(11px, 1.5cqi, 15px);
+  font-weight: 700;
+  color: var(--ink-deep);
+}
+
+.target-name {
+  padding: 0.16cqi 0.55cqi;
+  border-radius: 999px;
+  font-size: clamp(8px, 0.98cqi, 10px);
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(180deg, #52b8ff 0%, #1c85d4 100%);
+  border: 0.15cqi solid var(--ink);
+}
+
+.target-meter {
+  width: 7.5cqi;
+  height: 0.95cqi;
+  background: rgba(17, 43, 47, 0.18);
+  border: 0.16cqi solid var(--ink);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.target-meter-fill {
+  height: 100%;
+  width: 50%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff70b8 0%, #ffe366 55%, #3de085 100%);
+  transition: width 0.08s linear;
+}
+
+.target-hint {
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.12cqi, 11px);
+  font-weight: 700;
+  color: #164f47;
+  min-width: 8.6cqi;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.target-ratio-bar.matched .target-hint {
+  color: #0f4c2c;
+}
+
+.target-progress {
+  padding-left: 0.7cqi;
+  border-left: 0.18cqi solid rgba(17, 43, 47, 0.22);
+  font-family: var(--font-display);
+  font-size: clamp(9px, 1.18cqi, 12px);
+  font-weight: 700;
+  color: #8c4a00;
+}

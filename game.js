@@ -150,6 +150,33 @@ const KNOWN_RATIOS = Object.freeze([
 ]);
 
 const BASE_FREQUENCY_HZ = 220; // A3 fundamental open string
+const MONOCHORD_UNIT_LENGTH = 120; // Clean composite scale for L1 : L2 display
+
+/**
+ * Sequential target ratio challenges for exact mathematical division detection.
+ */
+const TARGET_RATIOS = Object.freeze([
+  { a: 3, b: 2, ratio: 3 / 5, label: '3 : 2', name: 'Fifth', fraction: '3/5 | 2/5', tolerance: 0.018 },
+  { a: 4, b: 3, ratio: 4 / 7, label: '4 : 3', name: 'Fourth', fraction: '4/7 | 3/7', tolerance: 0.018 },
+  { a: 2, b: 1, ratio: 2 / 3, label: '2 : 1', name: 'Octave', fraction: '2/3 | 1/3', tolerance: 0.018 },
+  { a: 3, b: 1, ratio: 3 / 4, label: '3 : 1', name: 'Twelfth', fraction: '3/4 | 1/4', tolerance: 0.018 },
+  { a: 1, b: 2, ratio: 1 / 3, label: '1 : 2', name: 'Octave ↓', fraction: '1/3 | 2/3', tolerance: 0.018 },
+  { a: 1, b: 1, ratio: 1 / 2, label: '1 : 1', name: 'Unison', fraction: '1/2 | 1/2', tolerance: 0.018 },
+]);
+
+const ratioChallenge = {
+  index: 0,
+  solvedCount: 0,
+  holdTimer: 0,
+  holdRequired: 0.35,
+  matchedBannerTimer: 0,
+  lastMatchedText: '',
+  nextTargetCooldown: 0,
+  shockwaveRadius: 0,
+  shockwaveAlpha: 0,
+  allSolved: false,
+  islandSyncActive: false,
+};
 
 const monochord = {
   x1: 276,
@@ -212,6 +239,12 @@ const ui = {
   hudSoundBtn: null,
   sectionsBadge: null,
   sectionsCount: null,
+  targetRatioBar: null,
+  targetRatioValue: null,
+  targetRatioName: null,
+  targetMeterFill: null,
+  targetHint: null,
+  targetProgress: null,
   presetButtons: [],
   pigmentButtons: [],
 };
@@ -221,6 +254,8 @@ const input = {
   right: false,
   jumpHeld: false,
   jumpBufferTimer: 0,
+  bridgeLeft: false,
+  bridgeRight: false,
 };
 
 const game = {
@@ -324,6 +359,8 @@ function computeMonochordMetrics(ratio) {
     rRight,
     leftPct: Math.round(rLeft * 100),
     rightPct: Math.round(rRight * 100),
+    leftUnits: Math.round(rLeft * MONOCHORD_UNIT_LENGTH),
+    rightUnits: Math.round(rRight * MONOCHORD_UNIT_LENGTH),
     freqLeft,
     freqRight,
     ratioLabel,
@@ -332,6 +369,166 @@ function computeMonochordMetrics(ratio) {
     intervalName,
     snapped: best && bestErr < 0.018 ? best : null,
   };
+}
+
+function getCurrentTarget() {
+  return TARGET_RATIOS[ratioChallenge.index % TARGET_RATIOS.length];
+}
+
+function evaluateTargetRatio(ratio, target) {
+  const error = ratio - target.ratio;
+  const absErr = Math.abs(error);
+  const isExact = absErr <= target.tolerance;
+  const accuracy = Math.max(0, Math.min(100, Math.round((1 - absErr / 0.25) * 100)));
+  const direction = isExact ? 'exact' : error > 0 ? 'left' : 'right';
+
+  return {
+    error,
+    absErr,
+    isExact,
+    accuracy,
+    direction,
+  };
+}
+
+function updateRatioChallengeHud() {
+  if (!ui.targetRatioBar) return;
+
+  const target = getCurrentTarget();
+  const evalResult = evaluateTargetRatio(monochord.bridgeRatio, target);
+
+  if (ui.targetRatioValue && ui.targetRatioValue.textContent !== target.label) {
+    ui.targetRatioValue.textContent = target.label;
+  }
+  if (ui.targetRatioName && ui.targetRatioName.textContent !== target.name) {
+    ui.targetRatioName.textContent = target.name;
+  }
+  if (ui.targetMeterFill) {
+    ui.targetMeterFill.style.width = `${evalResult.accuracy}%`;
+  }
+
+  let hintText;
+  if (ratioChallenge.nextTargetCooldown > 0) {
+    hintText = `★ Exact ${ratioChallenge.lastMatchedText}!`;
+  } else if (evalResult.isExact) {
+    hintText = 'Hold · Locking…';
+  } else if (evalResult.direction === 'right') {
+    hintText = 'Move Right →';
+  } else {
+    hintText = '← Move Left';
+  }
+
+  if (ui.targetHint && ui.targetHint.textContent !== hintText) {
+    ui.targetHint.textContent = hintText;
+  }
+
+  const progText = ratioChallenge.allSolved
+    ? '6/6 ★'
+    : `${ratioChallenge.solvedCount}/${TARGET_RATIOS.length}`;
+  if (ui.targetProgress && ui.targetProgress.textContent !== progText) {
+    ui.targetProgress.textContent = progText;
+  }
+
+  ui.targetRatioBar.classList.toggle(
+    'matched',
+    ratioChallenge.nextTargetCooldown > 0 || evalResult.isExact
+  );
+}
+
+function resetRatioChallenge() {
+  ratioChallenge.index = 0;
+  ratioChallenge.solvedCount = 0;
+  ratioChallenge.holdTimer = 0;
+  ratioChallenge.matchedBannerTimer = 0;
+  ratioChallenge.nextTargetCooldown = 0;
+  ratioChallenge.allSolved = false;
+  ratioChallenge.shockwaveAlpha = 0;
+  updateRatioChallengeHud();
+}
+
+function updateRatioChallenge(dt) {
+  // Expand golden shockwave ring after an exact ratio lock
+  if (ratioChallenge.shockwaveAlpha > 0) {
+    ratioChallenge.shockwaveRadius += dt * 165;
+    ratioChallenge.shockwaveAlpha = Math.max(0, ratioChallenge.shockwaveAlpha - dt * 1.45);
+  }
+
+  if (ratioChallenge.matchedBannerTimer > 0) {
+    ratioChallenge.matchedBannerTimer = Math.max(0, ratioChallenge.matchedBannerTimer - dt);
+  }
+
+  if (game.state !== GameState.PLAYING) {
+    ratioChallenge.islandSyncActive = false;
+    return;
+  }
+
+  // 1. Fine-tune bridge division with keyboard [ / ] anywhere on screen
+  if (input.bridgeLeft || input.bridgeRight) {
+    const dir = (input.bridgeRight ? 1 : 0) - (input.bridgeLeft ? 1 : 0);
+    if (dir !== 0) {
+      monochord.bridgeRatio = Math.max(
+        monochord.minRatio,
+        Math.min(monochord.maxRatio, monochord.bridgeRatio + dir * 0.28 * dt)
+      );
+    }
+  }
+
+  // 2. Movement-based bridge adjustment while walking on the Center Island!
+  const p = game.player;
+  const onCenterIsland = p.grounded && p.groundPlatform && p.groundPlatform.id === 'center-island';
+  ratioChallenge.islandSyncActive = onCenterIsland && !monochord.isDraggingBridge && !input.bridgeLeft && !input.bridgeRight;
+
+  if (ratioChallenge.islandSyncActive && Math.abs(p.vx) > 6) {
+    const island = p.groundPlatform;
+    const norm = Math.max(0, Math.min(1, (p.x - (island.x + 22)) / (island.w - 44)));
+    const targetRatio = monochord.minRatio + norm * (monochord.maxRatio - monochord.minRatio);
+    monochord.bridgeRatio += (targetRatio - monochord.bridgeRatio) * Math.min(1, dt * 14);
+  }
+
+  // 3. Cooldown after matching before advancing to the next ratio challenge
+  if (ratioChallenge.nextTargetCooldown > 0) {
+    ratioChallenge.nextTargetCooldown -= dt;
+    if (ratioChallenge.nextTargetCooldown <= 0) {
+      ratioChallenge.index = (ratioChallenge.index + 1) % TARGET_RATIOS.length;
+      ratioChallenge.holdTimer = 0;
+    }
+    updateRatioChallengeHud();
+    return;
+  }
+
+  // 4. Exact ratio detection with crisp hold-to-lock resonance ring
+  const target = getCurrentTarget();
+  const evalResult = evaluateTargetRatio(monochord.bridgeRatio, target);
+
+  if (evalResult.isExact) {
+    ratioChallenge.holdTimer += dt;
+    if (ratioChallenge.holdTimer >= ratioChallenge.holdRequired) {
+      // Snap cleanly to the exact mathematical division & celebrate!
+      monochord.bridgeRatio = target.ratio;
+      ratioChallenge.holdTimer = 0;
+      ratioChallenge.lastMatchedText = `${target.label}`;
+      ratioChallenge.matchedBannerTimer = 1.9;
+      ratioChallenge.nextTargetCooldown = 1.5;
+      ratioChallenge.shockwaveRadius = 12;
+      ratioChallenge.shockwaveAlpha = 1;
+
+      if (ratioChallenge.solvedCount < TARGET_RATIOS.length) {
+        ratioChallenge.solvedCount += 1;
+        if (ratioChallenge.solvedCount === TARGET_RATIOS.length) {
+          ratioChallenge.allSolved = true;
+        }
+      }
+
+      const bx = getBridgeX();
+      spawnColorBurst(bx, monochord.y, '#ffe366', 18);
+      spawnColorBurst(bx, monochord.y, '#3de085', 10);
+      pluckSegment('both', 1.15, 0.5, true);
+    }
+  } else {
+    ratioChallenge.holdTimer = Math.max(0, ratioChallenge.holdTimer - dt * 2.2);
+  }
+
+  updateRatioChallengeHud();
 }
 
 function ensureAudioContext() {
@@ -737,6 +934,8 @@ function clearInput() {
   input.right = false;
   input.jumpHeld = false;
   input.jumpBufferTimer = 0;
+  input.bridgeLeft = false;
+  input.bridgeRight = false;
   monochord.isDraggingBridge = false;
 }
 
@@ -749,6 +948,7 @@ function setState(nextState) {
     'hidden',
     nextState !== GameState.PLAYING && nextState !== GameState.PAUSED
   );
+  ui.targetRatioBar?.classList.toggle('hidden', nextState !== GameState.PLAYING);
   ui.pauseScreen?.classList.toggle('hidden', nextState !== GameState.PAUSED);
 
   if (nextState === GameState.TITLE) {
@@ -760,6 +960,7 @@ function setState(nextState) {
 
   if (nextState === GameState.PLAYING) {
     updateHud();
+    updateRatioChallengeHud();
   }
 }
 
@@ -907,6 +1108,7 @@ function bindEvents() {
 
   document.getElementById('hudResetBtn')?.addEventListener('click', () => {
     resetPigmentPuzzle(true);
+    resetRatioChallenge();
   });
 
   for (const btn of ui.pigmentButtons) {
@@ -1061,6 +1263,11 @@ function bindEvents() {
       setPigment(3, true);
     } else if (code === 'KeyR' && !event.repeat) {
       resetPigmentPuzzle(true);
+      resetRatioChallenge();
+    } else if (code === 'BracketLeft') {
+      input.bridgeLeft = true;
+    } else if (code === 'BracketRight') {
+      input.bridgeRight = true;
     }
   });
 
@@ -1071,6 +1278,10 @@ function bindEvents() {
       input.left = false;
     } else if (code === 'ArrowRight' || code === 'KeyD') {
       input.right = false;
+    } else if (code === 'BracketLeft') {
+      input.bridgeLeft = false;
+    } else if (code === 'BracketRight') {
+      input.bridgeRight = false;
     } else if (isJumpKey(code)) {
       input.jumpHeld = false;
       if (game.state === GameState.PLAYING && game.player.vy < -160) {
@@ -1306,6 +1517,7 @@ function update(dt) {
   updateVines(dt);
   updateMonochord(dt);
   updatePigmentNodes(dt);
+  updateRatioChallenge(dt);
 
   game.player.blinkTimer -= dt;
   if (game.player.blinkTimer < -0.14) {
@@ -2192,19 +2404,95 @@ function drawMonochord(ctx) {
   }
   ctx.restore();
 
-  // Floating division & frequency pills above each segment during gameplay
+  // Floating vertical tuning beam connecting chameleon on the center island to the bridge peg
+  if (showInteractiveUi && ratioChallenge.islandSyncActive) {
+    const px = game.player.x;
+    const py = game.player.y - game.player.h - 2;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 240, 148, 0.55)';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([5, 6]);
+    ctx.lineDashOffset = -game.time * 28;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(bx, y + 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Target division zone highlight & chevron on the ruler rail
+  if (showInteractiveUi) {
+    const target = getCurrentTarget();
+    const targetX = x1 + totalLen * target.ratio;
+    const tolPx = totalLen * target.tolerance;
+    const railY = y + 25;
+
+    ctx.save();
+    drawRoundedRect(ctx, targetX - tolPx, railY - 4, tolPx * 2, 8, 4);
+    ctx.fillStyle = 'rgba(255, 227, 102, 0.52)';
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(17, 43, 47, 0.55)';
+    ctx.stroke();
+
+    const chevBob = Math.sin(game.time * 4.5) * 2;
+    ctx.fillStyle = '#ffe366';
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(targetX, railY - 6 + chevBob);
+    ctx.lineTo(targetX - 5.5, railY - 14 + chevBob);
+    ctx.lineTo(targetX + 5.5, railY - 14 + chevBob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Expanding golden shockwave ring when exact ratio locks!
+  if (ratioChallenge.shockwaveAlpha > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, y, ratioChallenge.shockwaveRadius, 0, Math.PI * 2);
+    ctx.lineWidth = 5 * ratioChallenge.shockwaveAlpha;
+    ctx.strokeStyle = `rgba(255, 232, 102, ${ratioChallenge.shockwaveAlpha.toFixed(3)})`;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Hold-to-lock golden resonance progress ring around the diamond bridge peg
+  if (showInteractiveUi && ratioChallenge.holdTimer > 0) {
+    const progress = Math.min(1, ratioChallenge.holdTimer / ratioChallenge.holdRequired);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bx, y, 20, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#3de085';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Floating division, unit length (L=120), & frequency pills above each segment
   if (showInteractiveUi) {
     const leftMid = (x1 + bx) / 2;
     const rightMid = (bx + x2) / 2;
-    const leftText = `${metrics.leftFraction} · ${Math.round(metrics.freqLeft)} Hz`;
-    const rightText = `${metrics.rightFraction} · ${Math.round(metrics.freqRight)} Hz`;
+    const leftText = `${metrics.leftFraction} (${metrics.leftUnits}) · ${Math.round(metrics.freqLeft)} Hz`;
+    const rightText = `${metrics.rightFraction} (${metrics.rightUnits}) · ${Math.round(metrics.freqRight)} Hz`;
 
     drawSegmentBadge(ctx, leftMid, y - 24, leftText, 'rgba(255, 252, 236, 0.94)');
     drawSegmentBadge(ctx, rightMid, y - 24, rightText, 'rgba(255, 252, 236, 0.94)');
   }
 
-  // Celebratory banner when all 4 pigment sections are activated
-  if (showInteractiveUi && pigmentState.allConnected) {
+  // Celebratory feedback toast when exact ratio is achieved!
+  if (showInteractiveUi && ratioChallenge.matchedBannerTimer > 0) {
+    const pop = Math.min(1, ratioChallenge.matchedBannerTimer * 2);
+    ctx.save();
+    ctx.globalAlpha = pop;
+    ctx.translate(GAME_WIDTH / 2, y - 62);
+    drawSegmentBadge(ctx, 0, 0, `EXACT ${ratioChallenge.lastMatchedText}! RATIO LOCKED ★`, '#86f5a3');
+    ctx.restore();
+  } else if (showInteractiveUi && pigmentState.allConnected) {
     const pulse = 0.95 + Math.sin(game.time * 5) * 0.05;
     ctx.save();
     ctx.translate(GAME_WIDTH / 2, y - 62);
@@ -2747,6 +3035,12 @@ function init() {
   ui.hudSoundBtn = document.getElementById('hudSoundBtn');
   ui.sectionsBadge = document.getElementById('sectionsBadge');
   ui.sectionsCount = document.getElementById('sectionsCount');
+  ui.targetRatioBar = document.getElementById('targetRatioBar');
+  ui.targetRatioValue = document.getElementById('targetRatioValue');
+  ui.targetRatioName = document.getElementById('targetRatioName');
+  ui.targetMeterFill = document.getElementById('targetMeterFill');
+  ui.targetHint = document.getElementById('targetHint');
+  ui.targetProgress = document.getElementById('targetProgress');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
   ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
 
