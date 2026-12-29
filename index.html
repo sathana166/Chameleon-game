@@ -4,16 +4,145 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Chameleon Monochord</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <main class="game-shell">
-    <div class="canvas-frame">
-      <canvas id="gameCanvas" width="960" height="540" aria-label="Chameleon Monochord 2D game canvas"></canvas>
+    <div class="canvas-frame" id="canvasFrame">
+      <canvas id="gameCanvas" width="960" height="540" aria-label="Chameleon Monochord 2D cartoon jungle game canvas"></canvas>
+
+      <!-- Title Screen Overlay -->
+      <section class="ui-overlay title-screen" id="titleScreen" aria-label="Game title screen">
+        <div class="title-lockup">
+          <div class="title-eyebrow">CHROMATIC JUNGLE</div>
+          <h1 class="game-title">
+            <span class="title-top">Chameleon</span>
+            <span class="title-bottom" data-text="Monochord">Monochord</span>
+          </h1>
+        </div>
+
+        <div class="title-actions">
+          <button type="button" class="cartoon-btn btn-play" id="startBtn">
+            <span class="btn-icon" aria-hidden="true">&#9654;</span>
+            Start Game
+          </button>
+          <button type="button" class="cartoon-btn btn-info" id="instructionsBtn">
+            <span class="btn-icon" aria-hidden="true">?</span>
+            Instructions
+          </button>
+        </div>
+      </section>
+
+      <!-- Instructions Screen Overlay -->
+      <section class="ui-overlay modal-backdrop hidden" id="instructionsScreen" aria-label="Game instructions" aria-modal="true" role="dialog">
+        <div class="cartoon-card">
+          <div class="card-ribbon">HOW TO PLAY</div>
+
+          <p class="card-intro">
+            Explore the sunlit chromatic jungle, leap across mossy platforms, and pluck the glowing monochord string as you shift hues!
+          </p>
+
+          <ul class="controls-grid">
+            <li class="control-item">
+              <div class="key-group">
+                <span class="key-cap">A</span>
+                <span class="key-cap">D</span>
+                <span class="key-sep">or</span>
+                <span class="key-cap">&larr;</span>
+                <span class="key-cap">&rarr;</span>
+              </div>
+              <div class="control-text">
+                <strong>Move</strong>
+                <span>Run across platforms</span>
+              </div>
+            </li>
+
+            <li class="control-item">
+              <div class="key-group">
+                <span class="key-cap">W</span>
+                <span class="key-cap">&uarr;</span>
+                <span class="key-sep">or</span>
+                <span class="key-cap key-wide">Space</span>
+              </div>
+              <div class="control-text">
+                <strong>Jump</strong>
+                <span>Hop to higher branches</span>
+              </div>
+            </li>
+
+            <li class="control-item">
+              <div class="key-group">
+                <span class="key-cap">C</span>
+                <span class="key-sep">or</span>
+                <span class="key-cap">E</span>
+              </div>
+              <div class="control-text">
+                <strong>Shift Color</strong>
+                <span>Cycle chameleon hue</span>
+              </div>
+            </li>
+
+            <li class="control-item">
+              <div class="key-group">
+                <span class="key-cap">P</span>
+                <span class="key-sep">or</span>
+                <span class="key-cap key-wide">Esc</span>
+              </div>
+              <div class="control-text">
+                <strong>Pause</strong>
+                <span>Take a quick breather</span>
+              </div>
+            </li>
+          </ul>
+
+          <div class="tip-banner">
+            <span class="tip-dot" aria-hidden="true"></span>
+            Jump through the glowing center vine to pluck the monochord!
+          </div>
+
+          <div class="card-actions">
+            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="backBtn">Back</button>
+            <button type="button" class="cartoon-btn btn-play btn-sm" id="instructionsStartBtn">
+              <span class="btn-icon" aria-hidden="true">&#9654;</span>
+              Start Game
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Active Gameplay HUD -->
+      <div class="hud-overlay hidden" id="hudOverlay">
+        <div class="hud-left">
+          <button type="button" class="hud-pill" id="hudMenuBtn" title="Return to title screen">&larr; Title</button>
+          <div class="hud-pill hud-hue" id="hudColorBadge" aria-live="polite">
+            <span class="hue-swatch" id="hueSwatch"></span>
+            <span id="hueLabel">Emerald</span>
+          </div>
+          <div class="hud-pill hud-state" id="hudState" aria-live="off">IDLE</div>
+        </div>
+
+        <div class="hud-right">
+          <button type="button" class="hud-pill hud-icon-btn" id="hudHelpBtn" aria-label="Show instructions" title="Instructions">?</button>
+          <button type="button" class="hud-pill hud-icon-btn" id="hudPauseBtn" aria-label="Pause game" title="Pause (P)">&#10074;&#10074;</button>
+        </div>
+      </div>
+
+      <!-- Pause Overlay -->
+      <section class="ui-overlay modal-backdrop hidden" id="pauseScreen" aria-label="Pause menu" aria-modal="true" role="dialog">
+        <div class="cartoon-card card-compact">
+          <div class="card-ribbon ribbon-gold">PAUSED</div>
+          <p class="card-intro">The jungle waits for your next note.</p>
+          <div class="pause-actions">
+            <button type="button" class="cartoon-btn btn-play btn-sm" id="resumeBtn">Resume</button>
+            <button type="button" class="cartoon-btn btn-info btn-sm" id="pauseHelpBtn">Instructions</button>
+            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="pauseMenuBtn">Title Screen</button>
+          </div>
+        </div>
+      </section>
     </div>
-    <p class="controls-hint" aria-live="polite">
-      <kbd>Space</kbd> / Click to start &middot; <kbd>WASD</kbd> / <kbd>Arrows</kbd> to move &middot; <kbd>P</kbd> to pause
-    </p>
   </main>
 
   <script src="game.js" defer></script>
