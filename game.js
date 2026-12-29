@@ -226,6 +226,21 @@ const butterflies = [
  * Dynamic dust puffs, musical ripples, and chromatic burst particles.
  */
 const fxParticles = [];
+const floatingTexts = [];
+const rippleRings = [];
+const energyBeams = [];
+
+const tongueZap = {
+  active: false,
+  targetX: 0,
+  targetY: 0,
+  color: '#ff70a6',
+  timer: 0,
+  duration: 0.24,
+};
+
+const NODE_INTERACT_RADIUS = 88;
+const NODE_TOUCH_RADIUS = 34;
 
 const ui = {
   titleScreen: null,
@@ -709,6 +724,96 @@ function spawnColorBurst(x, y, color, count = 10) {
   }
 }
 
+function playNodeActivateSound(baseFreq, pan = 0) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(baseFreq * 0.85, now);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, now + 0.08);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq, now + 0.16);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.16, now + 0.014);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+
+  osc.connect(gain);
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(pan, now);
+    gain.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    gain.connect(ctx.destination);
+  }
+
+  osc.start(now);
+  osc.stop(now + 0.3);
+}
+
+function playPairConnectSound(baseFreq) {
+  playStringTone(baseFreq, 0.85, -0.35);
+  window.setTimeout(() => {
+    playStringTone(baseFreq * 1.25, 0.7, 0);
+  }, 60);
+  window.setTimeout(() => {
+    playStringTone(baseFreq * 1.5, 0.78, 0.35);
+  }, 120);
+}
+
+function spawnFloatingText(x, y, text, color = '#fff9de') {
+  floatingTexts.push({
+    x,
+    y,
+    text,
+    color,
+    life: 0,
+    maxLife: 1.05,
+  });
+}
+
+function spawnRippleRing(x, y, color, maxRadius = 46) {
+  rippleRings.push({
+    x,
+    y,
+    color,
+    radius: 10,
+    maxRadius,
+    life: 0,
+    maxLife: 0.52,
+  });
+}
+
+function spawnEnergyBeam(fromX, fromY, toX, toY, color) {
+  energyBeams.push({
+    fromX,
+    fromY,
+    toX,
+    toY,
+    color,
+    life: 0,
+    maxLife: 0.42,
+  });
+}
+
+function triggerTongueZap(targetX, targetY, color) {
+  tongueZap.active = true;
+  tongueZap.targetX = targetX;
+  tongueZap.targetY = targetY;
+  tongueZap.color = color;
+  tongueZap.timer = tongueZap.duration;
+
+  // Orient chameleon toward the zapped node with a joyful squash-pop
+  if (Math.abs(targetX - game.player.x) > 4) {
+    game.player.facing = targetX >= game.player.x ? 1 : -1;
+  }
+  game.player.scaleX = 1.18;
+  game.player.scaleY = 0.85;
+}
+
 function updateFxParticles(dt) {
   for (let i = fxParticles.length - 1; i >= 0; i -= 1) {
     const p = fxParticles[i];
@@ -720,6 +825,34 @@ function updateFxParticles(dt) {
     p.vy += p.gravity * dt;
     p.x += p.vx * dt;
     p.y += p.vy * dt;
+  }
+
+  for (let i = floatingTexts.length - 1; i >= 0; i -= 1) {
+    const ft = floatingTexts[i];
+    ft.life += dt;
+    ft.y -= 28 * dt;
+    if (ft.life >= ft.maxLife) floatingTexts.splice(i, 1);
+  }
+
+  for (let i = rippleRings.length - 1; i >= 0; i -= 1) {
+    const r = rippleRings[i];
+    r.life += dt;
+    const progress = r.life / r.maxLife;
+    r.radius = 10 + (r.maxRadius - 10) * (1 - Math.pow(1 - progress, 2));
+    if (r.life >= r.maxLife) rippleRings.splice(i, 1);
+  }
+
+  for (let i = energyBeams.length - 1; i >= 0; i -= 1) {
+    const b = energyBeams[i];
+    b.life += dt;
+    if (b.life >= b.maxLife) energyBeams.splice(i, 1);
+  }
+
+  if (tongueZap.active) {
+    tongueZap.timer -= dt;
+    if (tongueZap.timer <= 0) {
+      tongueZap.active = false;
+    }
   }
 }
 
@@ -774,6 +907,23 @@ function setPigment(index, withFeedback = true) {
   updateHud();
 }
 
+function findNearestInteractableNode() {
+  const p = game.player;
+  const pCenterY = p.y - p.h * 0.5;
+  let best = null;
+  let bestDist = NODE_INTERACT_RADIUS;
+
+  for (const node of PIGMENT_NODES) {
+    if (node.connected || node.cooldown > 0) continue;
+    const d = Math.hypot(p.x - node.x, pCenterY - node.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = node;
+    }
+  }
+  return best;
+}
+
 function connectPigmentPair(nodeA, nodeB) {
   nodeA.connected = true;
   nodeB.connected = true;
@@ -789,27 +939,36 @@ function connectPigmentPair(nodeA, nodeB) {
     section.flash = 1;
   }
 
-  // Celebratory bursts on both connected nodes & along the activated string section
-  spawnColorBurst(nodeA.x, nodeA.y, pal.body, 12);
-  spawnColorBurst(nodeB.x, nodeB.y, pal.body, 12);
-
   const secMidRatio = (section.start + section.end) * 0.5;
   const secX = monochord.x1 + (monochord.x2 - monochord.x1) * secMidRatio;
+
+  // Celebratory bursts, ripples, energy comets, and floating callout!
+  spawnColorBurst(nodeA.x, nodeA.y, pal.body, 14);
+  spawnColorBurst(nodeB.x, nodeB.y, pal.body, 14);
+  spawnRippleRing(nodeA.x, nodeA.y, pal.body, 54);
+  spawnRippleRing(nodeB.x, nodeB.y, pal.body, 54);
+  spawnEnergyBeam(nodeA.x, nodeA.y, secX, monochord.y, pal.body);
+  spawnEnergyBeam(nodeB.x, nodeB.y, secX, monochord.y, pal.body);
+  spawnFloatingText(nodeB.x, nodeB.y - 22, `${pal.name.toUpperCase()} LINKED!`, pal.body);
+  spawnFloatingText(secX, monochord.y - 36, `SECTION ${pigmentIndex + 1} ON`, '#fff9de');
+
   spawnColorBurst(secX, monochord.y, pal.body, 14);
 
   // Pluck the vibrating monochord segment containing the newly activated section
   const bx = getBridgeX();
   pluckSegment(secX < bx ? 'left' : 'right', 1.0, 0.5, false);
 
-  // Play a bright harmonic interval chime
-  playStringTone(pal.freq, 0.78, -0.25);
-  playStringTone(pal.freq * 1.5, 0.62, 0.25);
+  // Lush harmonic triad chime for successful pair activation!
+  playPairConnectSound(pal.freq);
+
+  // Happy chameleon jump-pop bounce
+  game.player.scaleX = 1.2;
+  game.player.scaleY = 0.84;
 
   if (getActiveSectionCount() === pigmentState.sections.length) {
     pigmentState.allConnected = true;
     pigmentState.celebrationTimer = 2.6;
     pluckSegment('both', 1.15, 0.5, false);
-    // Joyful sparkling arpeggio across all 4 pigments
     CHAMELEON_PALETTES.forEach((p, idx) => {
       window.setTimeout(() => {
         if (game.state === GameState.PLAYING) {
@@ -822,40 +981,48 @@ function connectPigmentPair(nodeA, nodeB) {
   updateHud();
 }
 
-function interactWithNode(node) {
+function interactWithNode(node, viaChameleon = true) {
   if (!node || node.connected) return;
 
   const pal = CHAMELEON_PALETTES[node.pigment];
   node.pulse = 1;
   node.cooldown = 0.45;
 
-  // Always shift the chameleon & active string pigment to match the touched/clicked node
+  if (viaChameleon) {
+    triggerTongueZap(node.x, node.y, '#ff77aa');
+  }
+
+  // Shift chameleon & active string pigment to match the activated node
   setPigment(node.pigment, false);
 
   const selected = getNodeById(pigmentState.selectedNodeId);
+  const pan = Math.max(-0.7, Math.min(0.7, (node.x - GAME_WIDTH / 2) / (GAME_WIDTH / 2)));
 
   if (!selected || selected.connected) {
     pigmentState.selectedNodeId = node.id;
-    spawnColorBurst(node.x, node.y, pal.body, 8);
-    playStringTone(pal.freq, 0.5, 0);
+    spawnColorBurst(node.x, node.y, pal.body, 9);
+    spawnRippleRing(node.x, node.y, pal.body, 42);
+    spawnFloatingText(node.x, node.y - 20, `${pal.name}!`, pal.body);
+    playNodeActivateSound(pal.freq, pan);
     updateHud();
     return;
   }
 
   if (selected.id === node.id) {
-    // Re-selecting the same anchor node keeps it gently pulsed
-    spawnColorBurst(node.x, node.y, pal.body, 5);
-    playStringTone(pal.freq, 0.38, 0);
+    spawnColorBurst(node.x, node.y, pal.body, 6);
+    spawnRippleRing(node.x, node.y, pal.body, 36);
+    playNodeActivateSound(pal.freq, pan);
     return;
   }
 
   if (selected.pigment === node.pigment) {
     connectPigmentPair(selected, node);
   } else {
-    // Switch anchor smoothly to the new pigment node
     pigmentState.selectedNodeId = node.id;
-    spawnColorBurst(node.x, node.y, pal.body, 8);
-    playStringTone(pal.freq, 0.5, 0);
+    spawnColorBurst(node.x, node.y, pal.body, 9);
+    spawnRippleRing(node.x, node.y, pal.body, 42);
+    spawnFloatingText(node.x, node.y - 20, `${pal.name}!`, pal.body);
+    playNodeActivateSound(pal.freq, pan);
     updateHud();
   }
 }
@@ -869,8 +1036,8 @@ function updatePigmentNodes(dt) {
     node.cooldown = Math.max(0, node.cooldown - dt);
 
     if (game.state === GameState.PLAYING && !node.connected && node.cooldown <= 0) {
-      if (Math.hypot(p.x - node.x, pCenterY - node.y) < 30) {
-        interactWithNode(node);
+      if (Math.hypot(p.x - node.x, pCenterY - node.y) < NODE_TOUCH_RADIUS) {
+        interactWithNode(node, true);
       }
     }
   }
@@ -1143,7 +1310,8 @@ function bindEvents() {
     // 1. Check pigment nodes first so clicking a color node always feels crisp
     const clickedNode = hitTestPigmentNode(pos.x, pos.y);
     if (clickedNode && !clickedNode.connected) {
-      interactWithNode(clickedNode);
+      const distToPlayer = Math.hypot(game.player.x - clickedNode.x, game.player.y - game.player.h * 0.5 - clickedNode.y);
+      interactWithNode(clickedNode, distToPlayer <= 220);
       return;
     }
 
@@ -1264,6 +1432,11 @@ function bindEvents() {
     } else if (code === 'KeyR' && !event.repeat) {
       resetPigmentPuzzle(true);
       resetRatioChallenge();
+    } else if ((code === 'KeyF' || code === 'Enter') && !event.repeat) {
+      const nearby = findNearestInteractableNode();
+      if (nearby) {
+        interactWithNode(nearby, true);
+      }
     } else if (code === 'BracketLeft') {
       input.bridgeLeft = true;
     } else if (code === 'BracketRight') {
@@ -2150,6 +2323,32 @@ function drawPigmentNodesAndLinks(ctx, t) {
 
     ctx.restore();
   }
+
+  // 4. Floating [F] prompt above nearest reachable unlinked node!
+  if (game.state === GameState.PLAYING) {
+    const nearby = findNearestInteractableNode();
+    if (nearby) {
+      const dist = Math.hypot(game.player.x - nearby.x, game.player.y - game.player.h * 0.5 - nearby.y);
+      if (dist >= NODE_TOUCH_RADIUS) {
+        const pal = CHAMELEON_PALETTES[nearby.pigment];
+        const px = game.player.x;
+        const py = game.player.y - game.player.h * 0.6;
+
+        ctx.save();
+        ctx.strokeStyle = pal.glow.replace('ALPHA', '0.52');
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([4, 5]);
+        ctx.lineDashOffset = -t * 26;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(nearby.x, nearby.y);
+        ctx.stroke();
+        ctx.restore();
+
+        drawSegmentBadge(ctx, nearby.x, nearby.y - 26 + Math.sin(t * 6) * 2, '[F]', '#fffef0');
+      }
+    }
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -2901,6 +3100,79 @@ function drawChameleon(ctx, p, t) {
 }
 
 function drawFxParticles(ctx) {
+  // Expanding ripple rings
+  for (const r of rippleRings) {
+    const alpha = Math.max(0, 1 - r.life / r.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 4 * alpha + 1;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Luminous energy comet beams racing to the monochord string section
+  for (const b of energyBeams) {
+    const u = Math.min(1, b.life / b.maxLife);
+    const alpha = 1 - u * 0.85;
+    const midX = (b.fromX + b.toX) / 2;
+    const midY = Math.min(b.fromY, b.toY) - 48;
+    const inv = 1 - u;
+    const hx = inv * inv * b.fromX + 2 * inv * u * midX + u * u * b.toX;
+    const hy = inv * inv * b.fromY + 2 * inv * u * midY + u * u * b.toY;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = 5 * (1 - u * 0.4);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(b.fromX, b.fromY);
+    ctx.quadraticCurveTo(midX, midY, b.toX, b.toY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fffef0';
+    ctx.beginPath();
+    ctx.arc(hx, hy, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Playful elastic chameleon tongue zap beam
+  if (tongueZap.active) {
+    const progress = 1 - tongueZap.timer / tongueZap.duration;
+    const extend = Math.sin(progress * Math.PI);
+    const mouthX = game.player.x + game.player.facing * 24;
+    const mouthY = game.player.y - 16;
+    const tipX = mouthX + (tongueZap.targetX - mouthX) * extend;
+    const tipY = mouthY + (tongueZap.targetY - mouthY) * extend;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(mouthX, mouthY);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineWidth = 8.5;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = tongueZap.color;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fff4f8';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Dust & chromatic burst particles
   for (const p of fxParticles) {
     const alpha = Math.max(0, 1 - p.life / p.maxLife);
     ctx.save();
@@ -2909,6 +3181,22 @@ function drawFxParticles(ctx) {
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.radius * (0.4 + 0.6 * alpha), 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
+  }
+
+  // Floating cartoon feedback labels
+  for (const ft of floatingTexts) {
+    const alpha = Math.max(0, 1 - ft.life / ft.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = '700 13px "Fredoka", "Nunito", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3.6;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.strokeText(ft.text, ft.x, ft.y);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
     ctx.restore();
   }
 }
