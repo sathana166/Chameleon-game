@@ -533,3 +533,82 @@ button.hud-pill:active {
   min-width: 5.4cqi;
   justify-content: center;
 }
+
+.hud-center {
+  display: flex;
+  align-items: center;
+  gap: 0.9cqi;
+  padding: 0.45cqi 1cqi;
+  background: rgba(255, 250, 232, 0.94);
+  border: 0.24cqi solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 0.28cqi 0 var(--ink);
+  pointer-events: auto;
+}
+
+.ratio-readout {
+  display: flex;
+  align-items: center;
+  gap: 0.55cqi;
+  padding-right: 0.8cqi;
+  border-right: 0.2cqi solid rgba(17, 43, 47, 0.2);
+  font-family: var(--font-display);
+  color: var(--ink);
+}
+
+.ratio-tag {
+  font-size: clamp(8px, 0.95cqi, 10px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #3f6f70;
+}
+
+#ratioValue {
+  font-size: clamp(11px, 1.5cqi, 15px);
+  font-weight: 700;
+  min-width: 4.5cqi;
+  text-align: center;
+  color: var(--ink-deep);
+}
+
+.ratio-interval {
+  padding: 0.2cqi 0.65cqi;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe97a 0%, #ffc44d 100%);
+  border: 0.16cqi solid var(--ink);
+  font-size: clamp(8px, 1cqi, 10px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.ratio-presets {
+  display: flex;
+  align-items: center;
+  gap: 0.35cqi;
+}
+
+.preset-btn {
+  appearance: none;
+  padding: 0.28cqi 0.65cqi;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(9px, 1.1cqi, 11px);
+  color: var(--ink);
+  background: #e3f7ee;
+  border: 0.18cqi solid var(--ink);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.preset-btn:hover {
+  background: #ffffff;
+  transform: translateY(-0.12cqi);
+}
+
+.preset-btn.active {
+  color: #ffffff;
+  background: linear-gradient(180deg, #ff70b8 0%, #d93f93 100%);
+  text-shadow: 0 0.12cqi 0 var(--ink);
+}

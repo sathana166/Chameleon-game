@@ -77,7 +77,6 @@ const PLATFORMS = Object.freeze([
 
 /**
  * Interactive hanging vines swaying gently from the jungle canopy.
- * Passing through a vine adds a spring sway impulse and rustles tiny leaves.
  */
 const VINES = [
   { x: 54, length: 245, sway: 13, speed: 1.25, phase: 0.4, color: '#28a665', flower: '#ff70b8', push: 0, pushVel: 0 },
@@ -92,11 +91,60 @@ const VINES = [
   { x: 908, length: 256, sway: 14, speed: 1.3, phase: 4.1, color: '#1e8c56', flower: '#ffe366', push: 0, pushVel: 0 },
 ];
 
-const MONOCHORD_STRING = Object.freeze({
+/**
+ * Interactive Monochord configuration & harmonic interval table.
+ */
+const HARMONIC_TICKS = Object.freeze([
+  { ratio: 0.25, label: '1/4', ratioText: '1 : 3', interval: 'Twelfth' },
+  { ratio: 1 / 3, label: '1/3', ratioText: '1 : 2', interval: 'Octave' },
+  { ratio: 0.4, label: '2/5', ratioText: '2 : 3', interval: 'Fifth' },
+  { ratio: 0.5, label: '1/2', ratioText: '1 : 1', interval: 'Unison' },
+  { ratio: 0.6, label: '3/5', ratioText: '3 : 2', interval: 'Fifth' },
+  { ratio: 4 / 7, label: '4/7', ratioText: '4 : 3', interval: 'Fourth' },
+  { ratio: 2 / 3, label: '2/3', ratioText: '2 : 1', interval: 'Octave' },
+  { ratio: 0.75, label: '3/4', ratioText: '3 : 1', interval: 'Twelfth' },
+]);
+
+const KNOWN_RATIOS = Object.freeze([
+  { a: 1, b: 1, name: 'Unison' },
+  { a: 2, b: 1, name: 'Octave' },
+  { a: 3, b: 1, name: 'Twelfth' },
+  { a: 3, b: 2, name: 'Fifth' },
+  { a: 4, b: 3, name: 'Fourth' },
+  { a: 5, b: 4, name: 'Maj 3rd' },
+  { a: 6, b: 5, name: 'Min 3rd' },
+  { a: 5, b: 3, name: 'Maj 6th' },
+  { a: 5, b: 2, name: 'Maj 10th' },
+  { a: 4, b: 1, name: '2 Octaves' },
+]);
+
+const BASE_FREQUENCY_HZ = 220; // A3 fundamental open string
+
+const monochord = {
   x1: 276,
   x2: 684,
-  y: 348,
-});
+  y: 342,
+  minRatio: 0.16,
+  maxRatio: 0.84,
+  bridgeRatio: 0.5,
+  isDraggingBridge: false,
+  hoverTarget: null, // 'bridge' | 'left' | 'right' | 'tick' | null
+  hoveredTickIndex: -1,
+  left: {
+    amp: 0,
+    phase: 0,
+    glow: 0,
+    pluckX: 0.5, // relative within left segment (0..1)
+  },
+  right: {
+    amp: 0,
+    phase: 0,
+    glow: 0,
+    pluckX: 0.5, // relative within right segment (0..1)
+  },
+  soundEnabled: true,
+  audioCtx: null,
+};
 
 const FLOWER_COLORS = ['#ff6ab8', '#ffe15d', '#54e8ff', '#ff9457', '#c77dff'];
 
@@ -117,7 +165,7 @@ const butterflies = [
 ];
 
 /**
- * Dynamic dust puffs and chromatic burst particles for movement feedback.
+ * Dynamic dust puffs, musical ripples, and chromatic burst particles.
  */
 const fxParticles = [];
 
@@ -129,6 +177,10 @@ const ui = {
   hueSwatch: null,
   hueLabel: null,
   hudState: null,
+  ratioValue: null,
+  ratioInterval: null,
+  hudSoundBtn: null,
+  presetButtons: [],
 };
 
 const input = {
@@ -146,10 +198,8 @@ const game = {
   time: 0,
   lastFrameTime: 0,
   rafId: null,
-  stringVibration: 0,
   stringHueShift: 0,
   player: {
-    // Bottom-center of the explicit AABB collision box
     x: GAME_WIDTH / 2,
     y: CENTER_ISLAND_Y,
     w: 36,
@@ -170,6 +220,214 @@ const game = {
     blinkTimer: 2.8,
   },
 };
+
+/* -------------------------------------------------------------------------- */
+/*                       Monochord Math & Web Audio                           */
+/* -------------------------------------------------------------------------- */
+
+function getBridgeX() {
+  return monochord.x1 + (monochord.x2 - monochord.x1) * monochord.bridgeRatio;
+}
+
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const temp = y;
+    y = x % y;
+    x = temp;
+  }
+  return x || 1;
+}
+
+function computeMonochordMetrics(ratio) {
+  const rLeft = Math.max(monochord.minRatio, Math.min(monochord.maxRatio, ratio));
+  const rRight = 1 - rLeft;
+  const freqLeft = BASE_FREQUENCY_HZ / rLeft;
+  const freqRight = BASE_FREQUENCY_HZ / rRight;
+
+  // Match closest small whole-number ratio a : b (coprime)
+  let best = null;
+  let bestErr = Infinity;
+  for (let a = 1; a <= 8; a += 1) {
+    for (let b = 1; b <= 8; b += 1) {
+      if (gcd(a, b) !== 1) continue;
+      const target = a / (a + b);
+      const err = Math.abs(rLeft - target);
+      if (err < bestErr) {
+        bestErr = err;
+        best = { a, b, target };
+      }
+    }
+  }
+
+  let ratioLabel;
+  let leftFraction;
+  let rightFraction;
+  let intervalName = 'Custom';
+
+  if (best && bestErr < 0.018) {
+    ratioLabel = `${best.a} : ${best.b}`;
+    const denom = best.a + best.b;
+    leftFraction = `${best.a}/${denom}`;
+    rightFraction = `${best.b}/${denom}`;
+
+    const hi = Math.max(best.a, best.b);
+    const lo = Math.min(best.a, best.b);
+    const match = KNOWN_RATIOS.find((k) => k.a === hi && k.b === lo);
+    intervalName = match ? match.name : `${hi}:${lo}`;
+  } else {
+    if (rLeft >= rRight) {
+      ratioLabel = `${(rLeft / rRight).toFixed(2)} : 1`;
+    } else {
+      ratioLabel = `1 : ${(rRight / rLeft).toFixed(2)}`;
+    }
+    leftFraction = `${Math.round(rLeft * 100)}%`;
+    rightFraction = `${Math.round(rRight * 100)}%`;
+  }
+
+  return {
+    rLeft,
+    rRight,
+    leftPct: Math.round(rLeft * 100),
+    rightPct: Math.round(rRight * 100),
+    freqLeft,
+    freqRight,
+    ratioLabel,
+    leftFraction,
+    rightFraction,
+    intervalName,
+    snapped: best && bestErr < 0.018 ? best : null,
+  };
+}
+
+function ensureAudioContext() {
+  if (!monochord.soundEnabled) return null;
+  if (!monochord.audioCtx) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    monochord.audioCtx = new AudioCtx();
+  }
+  if (monochord.audioCtx.state === 'suspended') {
+    monochord.audioCtx.resume().catch(() => {});
+  }
+  return monochord.audioCtx;
+}
+
+function playStringTone(frequency, strength = 0.85, pan = 0) {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  const now = ctx.currentTime;
+  const duration = Math.max(0.55, Math.min(1.6, 360 / frequency));
+
+  // Fundamental warm triangle wave + gentle octave overtone
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const overtoneGain = ctx.createGain();
+  const filter = ctx.createBiquadFilter();
+
+  osc1.type = 'triangle';
+  osc1.frequency.setValueAtTime(frequency, now);
+
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(frequency * 2, now);
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(Math.min(3600, frequency * 6), now);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(420, frequency * 1.8), now + duration);
+
+  const peak = 0.16 * Math.min(1, Math.max(0.2, strength));
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  overtoneGain.gain.setValueAtTime(0.26, now);
+  overtoneGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.6);
+
+  osc1.connect(filter);
+  osc2.connect(overtoneGain);
+  overtoneGain.connect(filter);
+
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime(pan, now);
+    filter.connect(gain);
+    gain.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+  }
+
+  osc1.start(now);
+  osc2.start(now);
+  osc1.stop(now + duration + 0.04);
+  osc2.stop(now + duration + 0.04);
+}
+
+function pluckSegment(side, strength = 1, relativeX = 0.5, playAudio = true) {
+  const metrics = computeMonochordMetrics(monochord.bridgeRatio);
+  const bx = getBridgeX();
+
+  if (side === 'left' || side === 'both') {
+    monochord.left.amp = Math.max(monochord.left.amp, 20 * strength);
+    monochord.left.glow = 1;
+    monochord.left.pluckX = side === 'left' ? relativeX : 0.5;
+    const sparkX = monochord.x1 + (bx - monochord.x1) * monochord.left.pluckX;
+    spawnColorBurst(sparkX, monochord.y, '#54e8ff', 7);
+    if (playAudio) playStringTone(metrics.freqLeft, strength * 0.85, -0.35);
+  }
+
+  if (side === 'right' || side === 'both') {
+    monochord.right.amp = Math.max(monochord.right.amp, 20 * strength);
+    monochord.right.glow = 1;
+    monochord.right.pluckX = side === 'right' ? relativeX : 0.5;
+    const sparkX = bx + (monochord.x2 - bx) * monochord.right.pluckX;
+    spawnColorBurst(sparkX, monochord.y, '#ff77c6', 7);
+    if (playAudio) playStringTone(metrics.freqRight, strength * 0.85, 0.35);
+  }
+
+  game.stringHueShift += 28;
+}
+
+function setBridgeRatio(nextRatio, shouldSnap = true, pluckAfter = true) {
+  let target = Math.max(monochord.minRatio, Math.min(monochord.maxRatio, nextRatio));
+
+  if (shouldSnap) {
+    for (const tick of HARMONIC_TICKS) {
+      if (Math.abs(target - tick.ratio) < 0.022) {
+        target = tick.ratio;
+        break;
+      }
+    }
+  }
+
+  monochord.bridgeRatio = target;
+  updateMonochordHud();
+
+  if (pluckAfter) {
+    pluckSegment('both', 0.88, 0.5, true);
+  }
+}
+
+function updateMonochord(dt) {
+  const metrics = computeMonochordMetrics(monochord.bridgeRatio);
+
+  // Shorter segments oscillate noticeably faster, matching real string physics
+  const leftSpeed = 24 + (metrics.freqLeft / BASE_FREQUENCY_HZ) * 14;
+  const rightSpeed = 24 + (metrics.freqRight / BASE_FREQUENCY_HZ) * 14;
+
+  monochord.left.phase += leftSpeed * dt;
+  monochord.right.phase += rightSpeed * dt;
+
+  monochord.left.amp = Math.max(0, monochord.left.amp * Math.exp(-3.1 * dt) - dt * 0.8);
+  monochord.right.amp = Math.max(0, monochord.right.amp * Math.exp(-3.1 * dt) - dt * 0.8);
+
+  monochord.left.glow = Math.max(0, monochord.left.glow - dt * 1.6);
+  monochord.right.glow = Math.max(0, monochord.right.glow - dt * 1.6);
+}
 
 /* -------------------------------------------------------------------------- */
 /*                             Helpers & Effects                              */
@@ -203,20 +461,20 @@ function spawnDustBurst(x, y, count, color = '#e8fff0', spreadX = 95, upward = 6
   }
 }
 
-function spawnColorBurst(x, y, color) {
-  for (let i = 0; i < 10; i += 1) {
-    const angle = (i / 10) * Math.PI * 2 + Math.random() * 0.3;
-    const speed = 60 + Math.random() * 90;
+function spawnColorBurst(x, y, color, count = 10) {
+  for (let i = 0; i < count; i += 1) {
+    const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+    const speed = 52 + Math.random() * 88;
     fxParticles.push({
       x,
       y,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 35,
-      radius: 3 + Math.random() * 3.2,
+      vy: Math.sin(angle) * speed - 28,
+      radius: 2.8 + Math.random() * 3,
       life: 0,
-      maxLife: 0.35 + Math.random() * 0.2,
+      maxLife: 0.32 + Math.random() * 0.18,
       color,
-      gravity: 260,
+      gravity: 210,
     });
   }
 }
@@ -239,6 +497,21 @@ function updateFxParticles(dt) {
 /*                                 UI & State                                 */
 /* -------------------------------------------------------------------------- */
 
+function updateMonochordHud() {
+  const metrics = computeMonochordMetrics(monochord.bridgeRatio);
+  if (ui.ratioValue && ui.ratioValue.textContent !== metrics.ratioLabel) {
+    ui.ratioValue.textContent = metrics.ratioLabel;
+  }
+  if (ui.ratioInterval && ui.ratioInterval.textContent !== metrics.intervalName) {
+    ui.ratioInterval.textContent = metrics.intervalName;
+  }
+
+  for (const btn of ui.presetButtons) {
+    const presetRatio = parseFloat(btn.dataset.ratio || '0.5');
+    btn.classList.toggle('active', Math.abs(monochord.bridgeRatio - presetRatio) < 0.015);
+  }
+}
+
 function updateHud() {
   const palette = CHAMELEON_PALETTES[game.player.paletteIndex];
   const nextHueText = palette.name;
@@ -254,6 +527,7 @@ function updateHud() {
   if (ui.hudState && ui.hudState.textContent !== nextStateText) {
     ui.hudState.textContent = nextStateText;
   }
+  updateMonochordHud();
 }
 
 function clearInput() {
@@ -261,6 +535,7 @@ function clearInput() {
   input.right = false;
   input.jumpHeld = false;
   input.jumpBufferTimer = 0;
+  monochord.isDraggingBridge = false;
 }
 
 function setState(nextState) {
@@ -309,8 +584,8 @@ function resetPlayerToPerch(withBurst = false) {
 
 function startGame() {
   resetPlayerToPerch(true);
-  game.stringVibration = 16;
   setState(GameState.PLAYING);
+  pluckSegment('both', 0.72, 0.5, true);
 }
 
 function openInstructions(fromState) {
@@ -326,7 +601,6 @@ function cycleChameleonColor() {
   const p = game.player;
   p.paletteIndex = (p.paletteIndex + 1) % CHAMELEON_PALETTES.length;
   game.stringHueShift += 45;
-  game.stringVibration = Math.max(game.stringVibration, 9);
   spawnColorBurst(p.x, p.y - p.h * 0.5, CHAMELEON_PALETTES[p.paletteIndex].body);
   updateHud();
 }
@@ -334,6 +608,67 @@ function cycleChameleonColor() {
 /* -------------------------------------------------------------------------- */
 /*                               Canvas & Events                              */
 /* -------------------------------------------------------------------------- */
+
+function getCanvasPointerPos(event) {
+  const rect = game.canvas.getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * GAME_WIDTH,
+    y: ((event.clientY - rect.top) / rect.height) * GAME_HEIGHT,
+  };
+}
+
+function hitTestMonochord(px, py) {
+  const bx = getBridgeX();
+  const sy = monochord.y;
+
+  // 1. Movable bridge peg handle (highest priority)
+  if (Math.hypot(px - bx, py - sy) <= 22) {
+    return { target: 'bridge', tickIndex: -1 };
+  }
+
+  // 2. Harmonic division tick beads resting on the rail just below the string
+  const railY = sy + 20;
+  if (Math.abs(py - railY) <= 13) {
+    for (let i = 0; i < HARMONIC_TICKS.length; i += 1) {
+      const tx = monochord.x1 + (monochord.x2 - monochord.x1) * HARMONIC_TICKS[i].ratio;
+      if (Math.abs(px - tx) <= 14) {
+        return { target: 'tick', tickIndex: i };
+      }
+    }
+  }
+
+  // 3. Left or right vibrating string segments
+  if (px >= monochord.x1 - 6 && px <= monochord.x2 + 6 && Math.abs(py - sy) <= 24) {
+    if (px < bx) {
+      const rel = Math.max(0.08, Math.min(0.92, (px - monochord.x1) / Math.max(1, bx - monochord.x1)));
+      return { target: 'left', tickIndex: -1, relX: rel };
+    }
+    const rel = Math.max(0.08, Math.min(0.92, (px - bx) / Math.max(1, monochord.x2 - bx)));
+    return { target: 'right', tickIndex: -1, relX: rel };
+  }
+
+  return { target: null, tickIndex: -1 };
+}
+
+function updateCursorForHover() {
+  if (!game.canvas) return;
+  if (game.state !== GameState.PLAYING) {
+    game.canvas.style.cursor = 'default';
+    return;
+  }
+
+  if (monochord.isDraggingBridge || monochord.hoverTarget === 'bridge') {
+    game.canvas.style.cursor = 'ew-resize';
+  } else if (
+    monochord.hoverTarget === 'left' ||
+    monochord.hoverTarget === 'right' ||
+    monochord.hoverTarget === 'tick'
+  ) {
+    game.canvas.style.cursor = 'pointer';
+  } else {
+    game.canvas.style.cursor = 'default';
+  }
+}
 
 function resizeCanvas() {
   const { canvas, ctx } = game;
@@ -361,6 +696,85 @@ function bindEvents() {
   document.getElementById('resumeBtn')?.addEventListener('click', () => setState(GameState.PLAYING));
   document.getElementById('pauseHelpBtn')?.addEventListener('click', () => openInstructions(GameState.PAUSED));
   document.getElementById('pauseMenuBtn')?.addEventListener('click', () => setState(GameState.TITLE));
+
+  ui.hudSoundBtn?.addEventListener('click', () => {
+    monochord.soundEnabled = !monochord.soundEnabled;
+    ui.hudSoundBtn.setAttribute('aria-pressed', String(monochord.soundEnabled));
+    ui.hudSoundBtn.innerHTML = monochord.soundEnabled ? '&#128266;' : '&#128263;';
+    if (monochord.soundEnabled) {
+      pluckSegment('both', 0.55, 0.5, true);
+    }
+  });
+
+  for (const btn of ui.presetButtons) {
+    btn.addEventListener('click', () => {
+      const r = parseFloat(btn.dataset.ratio || '0.5');
+      setBridgeRatio(r, false, true);
+    });
+  }
+
+  // Interactive monochord pointer events (click to pluck/divide, drag bridge peg)
+  game.canvas.addEventListener('pointerdown', (event) => {
+    if (game.state !== GameState.PLAYING) return;
+    ensureAudioContext();
+
+    const pos = getCanvasPointerPos(event);
+    const hit = hitTestMonochord(pos.x, pos.y);
+
+    if (hit.target === 'bridge') {
+      monochord.isDraggingBridge = true;
+      game.canvas.setPointerCapture?.(event.pointerId);
+      updateCursorForHover();
+      return;
+    }
+
+    if (hit.target === 'tick') {
+      setBridgeRatio(HARMONIC_TICKS[hit.tickIndex].ratio, false, true);
+      return;
+    }
+
+    if (hit.target === 'left' || hit.target === 'right') {
+      if (event.shiftKey) {
+        const rawRatio = (pos.x - monochord.x1) / (monochord.x2 - monochord.x1);
+        setBridgeRatio(rawRatio, true, true);
+      } else {
+        pluckSegment(hit.target, 1.0, hit.relX, true);
+      }
+    }
+  });
+
+  game.canvas.addEventListener('pointermove', (event) => {
+    if (game.state !== GameState.PLAYING) {
+      monochord.hoverTarget = null;
+      monochord.hoveredTickIndex = -1;
+      updateCursorForHover();
+      return;
+    }
+
+    const pos = getCanvasPointerPos(event);
+
+    if (monochord.isDraggingBridge) {
+      const rawRatio = (pos.x - monochord.x1) / (monochord.x2 - monochord.x1);
+      setBridgeRatio(rawRatio, true, false);
+      updateCursorForHover();
+      return;
+    }
+
+    const hit = hitTestMonochord(pos.x, pos.y);
+    monochord.hoverTarget = hit.target;
+    monochord.hoveredTickIndex = hit.tickIndex;
+    updateCursorForHover();
+  });
+
+  const releaseBridge = () => {
+    if (monochord.isDraggingBridge) {
+      monochord.isDraggingBridge = false;
+      pluckSegment('both', 0.85, 0.5, true);
+      updateCursorForHover();
+    }
+  };
+  game.canvas.addEventListener('pointerup', releaseBridge);
+  game.canvas.addEventListener('pointercancel', releaseBridge);
 
   window.addEventListener('keydown', (event) => {
     const code = event.code;
@@ -418,7 +832,6 @@ function bindEvents() {
       input.right = false;
     } else if (isJumpKey(code)) {
       input.jumpHeld = false;
-      // Variable jump height: gently cut upward velocity when releasing jump early
       if (game.state === GameState.PLAYING && game.player.vy < -160) {
         game.player.vy *= PHYSICS.JUMP_CUT_MULT;
       }
@@ -448,7 +861,6 @@ function rectsOverlap(a, b) {
 function resolveHorizontalCollisions(p) {
   const halfW = p.w * 0.5;
 
-  // World left & right wall boundaries
   if (p.x - halfW < 4) {
     p.x = 4 + halfW;
     p.vx = 0;
@@ -457,7 +869,6 @@ function resolveHorizontalCollisions(p) {
     p.vx = 0;
   }
 
-  // Side AABB collision against solid ground ledges & center island
   const pBox = getPlayerBounds(p);
   for (const plat of PLATFORMS) {
     if (!plat.solid) continue;
@@ -470,8 +881,6 @@ function resolveHorizontalCollisions(p) {
     };
 
     if (!rectsOverlap(pBox, platBox)) continue;
-
-    // Ignore tiny grazing contact at the top surface while walking onto/off ledges
     if (pBox.bottom <= platBox.top + 6) continue;
 
     if (p.vx > 0) {
@@ -489,7 +898,6 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
   p.grounded = false;
   p.groundPlatform = null;
 
-  // Top ceiling boundary
   if (p.y - p.h < 0) {
     p.y = p.h;
     if (p.vy < 0) p.vy = 0;
@@ -504,7 +912,6 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
     const overlapsX = p.x + halfW > platLeft + 2 && p.x - halfW < platRight - 2;
     if (!overlapsX) continue;
 
-    // Landing on top of any platform (both solid and one-way ledges)
     if (p.vy >= 0 && prevBottom <= platTop + 8 && p.y >= platTop) {
       p.y = platTop;
       p.vy = 0;
@@ -513,7 +920,6 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
       return;
     }
 
-    // Bottom collision against solid platforms (head bonk)
     if (plat.solid && p.vy < 0 && prevTop >= platBottom - 6 && p.y - p.h <= platBottom) {
       p.y = platBottom + p.h;
       p.vy = 0;
@@ -528,7 +934,6 @@ function executeJump(p) {
   p.coyoteTimer = 0;
   input.jumpBufferTimer = 0;
 
-  // Stretch vertically on launch
   p.scaleX = 0.82;
   p.scaleY = 1.22;
   spawnDustBurst(p.x, p.y, 7, '#f2fff5', 110, 45);
@@ -539,7 +944,6 @@ function updatePlayer(dt) {
   const wasGrounded = p.grounded;
   const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
 
-  // Horizontal velocity with smooth acceleration & deceleration
   const accel = p.grounded ? PHYSICS.GROUND_ACCEL : PHYSICS.AIR_ACCEL;
   const decel = p.grounded ? PHYSICS.GROUND_DECEL : PHYSICS.AIR_DECEL;
   if (moveDir !== 0) {
@@ -549,7 +953,6 @@ function updatePlayer(dt) {
     p.vx = approach(p.vx, 0, decel * dt);
   }
 
-  // Update coyote time and jump buffer timers
   if (p.grounded) {
     p.coyoteTimer = PHYSICS.COYOTE_TIME;
   } else {
@@ -560,27 +963,22 @@ function updatePlayer(dt) {
     input.jumpBufferTimer = Math.max(0, input.jumpBufferTimer - dt);
   }
 
-  // Trigger jump when buffered and standing on ground (or within coyote window)
   if (input.jumpBufferTimer > 0 && p.coyoteTimer > 0) {
     executeJump(p);
   }
 
-  // Apply gravity (slightly heavier when descending for crisp platforming)
   const gravityMult = p.vy > 0 ? PHYSICS.FALL_GRAVITY_MULT : 1;
   p.vy = Math.min(p.vy + PHYSICS.GRAVITY * gravityMult * dt, PHYSICS.MAX_FALL_SPEED);
 
-  // Move horizontally & resolve X collisions
   p.x += p.vx * dt;
   resolveHorizontalCollisions(p);
 
-  // Move vertically & resolve Y collisions (ground detection)
   const prevBottom = p.y;
   const prevTop = p.y - p.h;
   const impactSpeed = p.vy;
   p.y += p.vy * dt;
   resolveVerticalCollisions(p, prevBottom, prevTop);
 
-  // Detect landing impact for squash-and-stretch + dust puff
   if (!wasGrounded && p.grounded) {
     const intensity = Math.min(1, impactSpeed / 560);
     p.scaleX = 1 + 0.24 * intensity;
@@ -588,25 +986,29 @@ function updatePlayer(dt) {
     spawnDustBurst(p.x, p.y, 6, '#e3ffe8', 95, 55);
   }
 
-  // Pluck the glowing monochord string when passing through it
+  // Pluck whichever side of the monochord the chameleon jumps through!
   const midYPrev = prevBottom - p.h * 0.5;
   const midYNow = p.y - p.h * 0.5;
-  const inStringX = p.x >= MONOCHORD_STRING.x1 && p.x <= MONOCHORD_STRING.x2;
+  const inStringX = p.x >= monochord.x1 && p.x <= monochord.x2;
   const crossedString =
-    (midYPrev <= MONOCHORD_STRING.y && midYNow >= MONOCHORD_STRING.y) ||
-    (midYPrev >= MONOCHORD_STRING.y && midYNow <= MONOCHORD_STRING.y);
+    (midYPrev <= monochord.y && midYNow >= monochord.y) ||
+    (midYPrev >= monochord.y && midYNow <= monochord.y);
   if (inStringX && crossedString && Math.abs(p.vy) > 40) {
-    game.stringVibration = 22;
+    const bx = getBridgeX();
+    if (p.x < bx) {
+      const rel = Math.max(0.1, Math.min(0.9, (p.x - monochord.x1) / Math.max(1, bx - monochord.x1)));
+      pluckSegment('left', 0.95, rel, true);
+    } else {
+      const rel = Math.max(0.1, Math.min(0.9, (p.x - bx) / Math.max(1, monochord.x2 - bx)));
+      pluckSegment('right', 0.95, rel, true);
+    }
     cycleChameleonColor();
   }
 
-  // Rescue if chameleon drops into the misty chasm
   if (p.y > GAME_HEIGHT + 72) {
     resetPlayerToPerch(true);
-    game.stringVibration = 14;
   }
 
-  // Animation state machine
   if (!p.grounded) {
     p.animState = p.vy < 0 ? AnimState.JUMP : AnimState.FALL;
     p.walkCycle += dt * 4;
@@ -616,7 +1018,6 @@ function updatePlayer(dt) {
     p.walkCycle += dt * (Math.abs(p.vx) / 22);
     p.tilt = approach(p.tilt, 0.06, dt * 8);
 
-    // Subtle grass dust puffs while sprinting
     p.runDustTimer -= dt;
     if (p.runDustTimer <= 0) {
       p.runDustTimer = 0.16;
@@ -628,7 +1029,6 @@ function updatePlayer(dt) {
     p.tilt = approach(p.tilt, 0, dt * 9);
   }
 
-  // Smooth spring recovery back to normal scale
   const springSpeed = 12 * dt;
   p.scaleX += (1 - p.scaleX) * springSpeed;
   p.scaleY += (1 - p.scaleY) * springSpeed;
@@ -642,13 +1042,11 @@ function updateVines(dt) {
   const speedX = Math.abs(p.vx);
 
   for (const vine of VINES) {
-    // Damped spring back to neutral sway
     const springForce = -22 * vine.push;
     const damping = -4.2 * vine.pushVel;
     vine.pushVel += (springForce + damping) * dt;
     vine.push += vine.pushVel * dt;
 
-    // Gentle interactive rustle when the chameleon brushes past a vine
     if (game.state === GameState.PLAYING && speedX > 25 && pCenterY <= vine.length + 12) {
       const tipSway = Math.sin(game.time * vine.speed + vine.phase) * vine.sway;
       const u = Math.max(0, Math.min(1, pCenterY / vine.length));
@@ -663,17 +1061,15 @@ function updateVines(dt) {
 
 function update(dt) {
   game.time += dt;
-  game.stringVibration = Math.max(0, game.stringVibration - dt * 18);
   updateFxParticles(dt);
   updateVines(dt);
+  updateMonochord(dt);
 
-  // Periodic cute chameleon blink
   game.player.blinkTimer -= dt;
   if (game.player.blinkTimer < -0.14) {
     game.player.blinkTimer = 2.4 + (Math.sin(game.time * 1.7) + 1) * 1.2;
   }
 
-  // Keep title & instructions backdrop alive
   if (game.state === GameState.TITLE || game.state === GameState.INSTRUCTIONS) {
     game.stringHueShift += dt * 18;
     game.player.animState = AnimState.IDLE;
@@ -1044,7 +1440,6 @@ function drawJungleTrees(ctx, t) {
     '#beff6b'
   );
 
-  // Ground-anchored polka-dot mushrooms on raised earth blocks & tiled floor
   drawMushroom(ctx, 32, GROUND_Y - TILE_SIZE, 0.92, '#ff63b1', '#fff2d1');
   drawMushroom(ctx, 64, GROUND_Y - TILE_SIZE, 0.66, '#ffae36', '#fff2d1');
   drawMushroom(ctx, 134, GROUND_Y, 0.72, '#4ce2ff', '#fff2d1');
@@ -1136,52 +1531,249 @@ function drawVines(ctx, t) {
   }
 }
 
-function drawMonochordString(ctx, t) {
-  const { x1, x2, y } = MONOCHORD_STRING;
-  const midX = (x1 + x2) / 2;
-  const vib = Math.sin(t * 36) * game.stringVibration;
-  const idleSway = Math.sin(t * 2.1) * 3.5;
-  const ctrlY = y + idleSway + vib;
-  const baseHue = (game.stringHueShift + CHAMELEON_PALETTES[game.player.paletteIndex].name.length * 25) % 360;
+/* -------------------------------------------------------------------------- */
+/*                  Interactive Monochord Rendering & Labels                  */
+/* -------------------------------------------------------------------------- */
+
+function drawVibratingSegment(ctx, xStart, xEnd, y, segState, color, glowColor, isHovered) {
+  const length = xEnd - xStart;
+  const steps = Math.max(16, Math.round(length / 5));
 
   ctx.save();
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x1, y);
-  ctx.quadraticCurveTo(midX, ctrlY, x2, y);
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = `hsla(${baseHue}, 95%, 68%, 0.28)`;
+  ctx.lineJoin = 'round';
+
+  const drawWavePath = (waveScale, phaseOffset) => {
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i += 1) {
+      const u = i / steps;
+      const x = xStart + u * length;
+      const envelope = Math.sin(u * Math.PI);
+      const harmonic2 = Math.sin(u * Math.PI * 2) * 0.24 * Math.sin(segState.phase * 1.9 + phaseOffset);
+      const offset = (Math.sin(segState.phase + phaseOffset) * envelope + harmonic2) * segState.amp * waveScale;
+      if (i === 0) ctx.moveTo(x, y + offset);
+      else ctx.lineTo(x, y + offset);
+    }
+  };
+
+  // Soft outer glowing halo when plucked or hovered
+  const auraAlpha = 0.22 + segState.glow * 0.45 + (isHovered ? 0.2 : 0);
+  drawWavePath(1, 0);
+  ctx.lineWidth = 11 + segState.glow * 5;
+  ctx.strokeStyle = glowColor.replace('ALPHA', auraAlpha.toFixed(3));
   ctx.stroke();
 
-  ctx.lineWidth = 6.5;
+  // Secondary harmonic ghost ribbon for lively cartoon vibration trail
+  if (segState.amp > 1.2) {
+    drawWavePath(-0.72, 0.9);
+    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.stroke();
+  }
+
+  // Dark cartoon outline stroke
+  drawWavePath(1, 0);
+  ctx.lineWidth = isHovered ? 7.8 : 6.6;
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  const grad = ctx.createLinearGradient(x1, y, x2, y);
-  grad.addColorStop(0, '#62f598');
-  grad.addColorStop(0.33, '#54e8ff');
-  grad.addColorStop(0.66, '#ff70c8');
-  grad.addColorStop(1, '#ffe366');
-  ctx.lineWidth = 3.2;
-  ctx.strokeStyle = grad;
+  // Bright core string color
+  drawWavePath(1, 0);
+  ctx.lineWidth = isHovered ? 4 : 3.2;
+  ctx.strokeStyle = color;
   ctx.stroke();
 
-  const endNodes = [
-    [x1, y, '#62f598'],
-    [x2, y, '#ffe366'],
-  ];
-  for (const [nx, ny, col] of endNodes) {
+  ctx.restore();
+}
+
+function drawSegmentBadge(ctx, cx, y, lineTop, bgColor) {
+  ctx.save();
+  ctx.font = '700 11px "Fredoka", "Nunito", system-ui, sans-serif';
+  const padX = 8;
+  const textW = ctx.measureText(lineTop).width;
+  const w = Math.max(54, textW + padX * 2);
+  const h = 21;
+
+  drawRoundedRect(ctx, cx - w / 2, y - h / 2, w, h, 999);
+  ctx.fillStyle = bgColor;
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = OUTLINE_COLOR;
+  ctx.fillText(lineTop, cx, y + 0.5);
+  ctx.restore();
+}
+
+function drawMonochord(ctx) {
+  const { x1, x2, y } = monochord;
+  const totalLen = x2 - x1;
+  const bx = getBridgeX();
+  const metrics = computeMonochordMetrics(monochord.bridgeRatio);
+  const showInteractiveUi = game.state === GameState.PLAYING || game.state === GameState.PAUSED;
+
+  ctx.save();
+
+  // Division measurement ruler rail below the vibrating string
+  if (showInteractiveUi) {
+    const railY = y + 20;
+    ctx.strokeStyle = 'rgba(17, 43, 47, 0.38)';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(nx, ny, 7.5, 0, Math.PI * 2);
+    ctx.moveTo(x1, railY);
+    ctx.lineTo(x2, railY);
+    ctx.stroke();
+
+    // Harmonic tick marks clickable to divide the string
+    for (let i = 0; i < HARMONIC_TICKS.length; i += 1) {
+      const tick = HARMONIC_TICKS[i];
+      const tx = x1 + totalLen * tick.ratio;
+      const isActive = Math.abs(monochord.bridgeRatio - tick.ratio) < 0.015;
+      const isHover = monochord.hoverTarget === 'tick' && monochord.hoveredTickIndex === i;
+
+      ctx.beginPath();
+      ctx.arc(tx, railY, isActive ? 5.8 : isHover ? 5.2 : 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = isActive ? '#ffe366' : isHover ? '#ffffff' : 'rgba(255, 250, 224, 0.85)';
+      ctx.fill();
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = OUTLINE_COLOR;
+      ctx.stroke();
+
+      // Tiny ratio label on major ticks or when hovered
+      if (isActive || isHover || tick.label === '1/4' || tick.label === '1/3' || tick.label === '1/2' || tick.label === '2/3' || tick.label === '3/4') {
+        ctx.font = isActive || isHover ? '700 10px "Fredoka", system-ui, sans-serif' : '700 9px "Nunito", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = isActive || isHover ? '#ffe97a' : 'rgba(17, 43, 47, 0.78)';
+        if (isActive || isHover) {
+          ctx.lineWidth = 2.8;
+          ctx.strokeStyle = OUTLINE_COLOR;
+          ctx.strokeText(tick.label, tx, railY + 7);
+        }
+        ctx.fillText(tick.label, tx, railY + 7);
+      }
+    }
+  }
+
+  // Left & Right independently vibrating string segments
+  drawVibratingSegment(
+    ctx,
+    x1,
+    bx,
+    y,
+    monochord.left,
+    '#57ecff',
+    'rgba(87, 236, 255, ALPHA)',
+    showInteractiveUi && monochord.hoverTarget === 'left'
+  );
+
+  drawVibratingSegment(
+    ctx,
+    bx,
+    x2,
+    y,
+    monochord.right,
+    '#ff77c6',
+    'rgba(255, 119, 198, ALPHA)',
+    showInteractiveUi && monochord.hoverTarget === 'right'
+  );
+
+  // Carved wooden/gold fixed bridge anchor pegs on both ends
+  for (const [nx, col] of [[x1, '#62f598'], [x2, '#ffe366']]) {
+    ctx.beginPath();
+    ctx.arc(nx, y, 8.5, 0, Math.PI * 2);
     ctx.fillStyle = col;
     ctx.fill();
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(nx - 2.2, y - 2.2, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ctx.fill();
+  }
+
+  // Movable chromatic bridge slider peg dividing the string
+  const isBridgeActive = showInteractiveUi && (monochord.isDraggingBridge || monochord.hoverTarget === 'bridge');
+  ctx.save();
+  ctx.translate(bx, y);
+
+  // Subtle vertical pointer line connecting bridge to tick rail
+  if (showInteractiveUi) {
+    ctx.beginPath();
+    ctx.moveTo(0, 10);
+    ctx.lineTo(0, 20);
+    ctx.lineWidth = 2.5;
     ctx.strokeStyle = OUTLINE_COLOR;
     ctx.stroke();
   }
 
+  // Outer diamond glow
+  if (isBridgeActive) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 18, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 232, 102, 0.35)';
+    ctx.fill();
+  }
+
+  // Chunky cartoon diamond peg
+  const pegR = isBridgeActive ? 13 : 11.5;
+  ctx.beginPath();
+  ctx.moveTo(0, -pegR);
+  ctx.lineTo(pegR, 0);
+  ctx.lineTo(0, pegR);
+  ctx.lineTo(-pegR, 0);
+  ctx.closePath();
+
+  const pegGrad = ctx.createLinearGradient(0, -pegR, 0, pegR);
+  pegGrad.addColorStop(0, '#fff39e');
+  pegGrad.addColorStop(1, '#ffaa2b');
+  ctx.fillStyle = pegGrad;
+  ctx.fill();
+  ctx.lineWidth = 2.8;
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.stroke();
+
+  // Tiny drag-hint arrows on the peg when playing
+  if (showInteractiveUi) {
+    ctx.fillStyle = OUTLINE_COLOR;
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.lineTo(-2.5, -3);
+    ctx.lineTo(-2.5, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(6, 0);
+    ctx.lineTo(2.5, -3);
+    ctx.lineTo(2.5, 3);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Floating division & frequency pills above each segment during gameplay
+  if (showInteractiveUi) {
+    const leftMid = (x1 + bx) / 2;
+    const rightMid = (bx + x2) / 2;
+    const leftText = `${metrics.leftFraction} · ${Math.round(metrics.freqLeft)} Hz`;
+    const rightText = `${metrics.rightFraction} · ${Math.round(metrics.freqRight)} Hz`;
+
+    drawSegmentBadge(ctx, leftMid, y - 24, leftText, 'rgba(210, 251, 255, 0.94)');
+    drawSegmentBadge(ctx, rightMid, y - 24, rightText, 'rgba(255, 224, 243, 0.94)');
+  }
+
   ctx.restore();
 }
+
+/* -------------------------------------------------------------------------- */
+/*                     Tiled Ground & Jungle Platforms                        */
+/* -------------------------------------------------------------------------- */
 
 function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
   const dirtShades = [
@@ -1191,7 +1783,6 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
   ];
   const shade = dirtShades[index % dirtShades.length];
 
-  // Tile body base
   const tileGrad = ctx.createLinearGradient(tx, ty, tx, ty + size);
   tileGrad.addColorStop(0, shade.top);
   tileGrad.addColorStop(0.68, shade.mid);
@@ -1199,17 +1790,14 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
   ctx.fillStyle = tileGrad;
   ctx.fillRect(tx, ty, size, size);
 
-  // Subtle cartoon beveled stone/earth inner face & mortar seam
   ctx.strokeStyle = 'rgba(17, 43, 47, 0.34)';
   ctx.lineWidth = 2;
   ctx.strokeRect(tx + 1, ty + 1, size - 2, size - 2);
 
-  // Soft top-left highlight inside each tile
   ctx.fillStyle = 'rgba(255, 224, 178, 0.14)';
   drawRoundedRect(ctx, tx + 6, ty + 18, size - 16, 6, 3);
   ctx.fill();
 
-  // Stylized embedded pebbles / roots varied by tile index
   ctx.fillStyle = index % 2 === 0 ? '#5c3721' : '#80685a';
   ctx.beginPath();
   ctx.ellipse(tx + 15 + (index % 3) * 6, ty + 31, 6, 3.8, 0.1, 0, Math.PI * 2);
@@ -1222,11 +1810,9 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
     ctx.fill();
   }
 
-  // Darker stone bedrock lip along the bottom edge of each floor tile
   ctx.fillStyle = 'rgba(17, 43, 47, 0.28)';
   ctx.fillRect(tx, ty + size - 7, size, 7);
 
-  // Lush grassy tile cap
   if (isTopEdge) {
     ctx.beginPath();
     ctx.moveTo(tx, ty);
@@ -1247,7 +1833,6 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
     ctx.strokeStyle = OUTLINE_COLOR;
     ctx.stroke();
 
-    // Crisp sunlit turf highlight
     ctx.beginPath();
     ctx.moveTo(tx + 6, ty + 3.5);
     ctx.lineTo(tx + size - 6, ty + 3.5);
@@ -1256,7 +1841,6 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
     ctx.strokeStyle = 'rgba(225, 255, 160, 0.78)';
     ctx.stroke();
 
-    // Occasional little flower sprouting from specific ground tiles
     if (index === 4 || index === 9 || index === 14 || index === 17) {
       const bob = Math.sin(t * 2.2 + index) * 1.1;
       drawFlower(ctx, tx + size * 0.5, ty - 5 + bob, 4.8, FLOWER_COLORS[index % FLOWER_COLORS.length]);
@@ -1271,7 +1855,6 @@ function drawTiledGroundPlatform(ctx, plat, t) {
     drawGroundTileUnit(ctx, plat.x + i * TILE_SIZE, plat.y, TILE_SIZE, i + (plat.id === 'right-step' ? 12 : 0), true, t);
   }
 
-  // Crisp outer ink frame around step blocks so they pop against the floor
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.lineWidth = 3.2;
   ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
@@ -1294,13 +1877,11 @@ function drawPlatform(ctx, plat, t) {
 
   ctx.save();
 
-  if (style !== 'lush') {
-    ctx.fillStyle = 'rgba(10, 34, 36, 0.24)';
-    drawRoundedRect(ctx, x + 4, y + 8, w, h, style === 'island' ? 24 : 14);
-    ctx.fill();
-  }
+  ctx.fillStyle = 'rgba(10, 34, 36, 0.24)';
+  drawRoundedRect(ctx, x + 4, y + 8, w, h, style === 'island' ? 20 : 14);
+  ctx.fill();
 
-  const baseRadius = style === 'island' ? 26 : style === 'lush' ? 18 : 14;
+  const baseRadius = style === 'island' ? 18 : 14;
   drawRoundedRect(ctx, x, y + 5, w, h - 5, baseRadius);
   const bodyGrad = ctx.createLinearGradient(0, y, 0, y + h);
   bodyGrad.addColorStop(0, bodyColors.top);
@@ -1316,35 +1897,35 @@ function drawPlatform(ctx, plat, t) {
   const pebbleCount = Math.max(2, Math.floor(w / 62));
   for (let i = 0; i < pebbleCount; i += 1) {
     const px = x + 22 + i * ((w - 44) / Math.max(1, pebbleCount - 0.5));
-    const py = y + 22 + (i % 2) * 8;
-    if (py < y + h - 10) {
-      drawRoundedRect(ctx, px, py, 20 + (i % 2) * 10, 7, 4);
+    const py = y + 20;
+    if (py < y + h - 8) {
+      drawRoundedRect(ctx, px, py, 20 + (i % 2) * 10, 6, 3);
       ctx.fill();
     }
   }
 
   if (style === 'island') {
     const crystals = [
-      [x + 64, y + h - 16, '#58eaff'],
-      [x + w - 76, y + h - 14, '#ff77c6'],
-      [x + w / 2, y + h - 12, '#ffe164'],
+      [x + 64, y + h - 10, '#58eaff'],
+      [x + w - 76, y + h - 10, '#ff77c6'],
+      [x + w / 2, y + h - 9, '#ffe164'],
     ];
     for (const [cx, cy, col] of crystals) {
       ctx.beginPath();
-      ctx.moveTo(cx, cy - 9);
-      ctx.lineTo(cx + 8, cy);
-      ctx.lineTo(cx, cy + 9);
-      ctx.lineTo(cx - 8, cy);
+      ctx.moveTo(cx, cy - 8);
+      ctx.lineTo(cx + 7, cy);
+      ctx.lineTo(cx, cy + 8);
+      ctx.lineTo(cx - 7, cy);
       ctx.closePath();
       ctx.fillStyle = col;
       ctx.fill();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.9;
       ctx.strokeStyle = OUTLINE_COLOR;
       ctx.stroke();
     }
   }
 
-  const turfH = style === 'stone' ? 13 : 17;
+  const turfH = style === 'stone' ? 12 : 15;
   ctx.beginPath();
   ctx.moveTo(x - 4, y + 8);
   ctx.quadraticCurveTo(x - 4, y - 2, x + 10, y - 2);
@@ -1356,7 +1937,7 @@ function drawPlatform(ctx, plat, t) {
   for (let i = scallops; i > 0; i -= 1) {
     const rx = x - 4 + i * step;
     const lx = rx - step;
-    const dip = i % 2 === 0 ? turfH + 5 : turfH - 2;
+    const dip = i % 2 === 0 ? turfH + 4 : turfH - 2;
     ctx.quadraticCurveTo((lx + rx) / 2, y + dip + 2, lx, y + turfH * 0.56);
   }
   ctx.closePath();
@@ -1410,7 +1991,6 @@ function drawChameleon(ctx, p, t) {
         ? -0.25
         : 0.2;
 
-  // Limb offsets tailored per animation state
   let frontLegA = 0;
   let frontLegB = 0;
   let backLegA = 0;
@@ -1439,7 +2019,6 @@ function drawChameleon(ctx, p, t) {
 
   ctx.save();
 
-  // Dynamic grounded shadow (shrinks gently when high in the air)
   if (p.grounded) {
     ctx.fillStyle = 'rgba(12, 38, 34, 0.28)';
     ctx.beginPath();
@@ -1447,13 +2026,11 @@ function drawChameleon(ctx, p, t) {
     ctx.fill();
   }
 
-  // Anchor transform at bottom-center (feet) for crisp squash-and-stretch
   ctx.translate(p.x, p.y + runBob);
   ctx.scale(p.facing * p.scaleX, p.scaleY);
   ctx.rotate(p.tilt);
   ctx.translate(0, -16);
 
-  // Curled spiral tail with state-driven wag
   ctx.save();
   ctx.translate(-17, 1 + breathe * 0.3);
   ctx.rotate(tailWag);
@@ -1471,7 +2048,6 @@ function drawChameleon(ctx, p, t) {
   ctx.stroke();
   ctx.restore();
 
-  // Back legs
   ctx.fillStyle = palette.stripe;
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.lineWidth = 2.6;
@@ -1482,7 +2058,6 @@ function drawChameleon(ctx, p, t) {
   ctx.fill();
   ctx.stroke();
 
-  // Dorsal crest ridges
   ctx.fillStyle = palette.crest;
   for (let i = 0; i < 4; i += 1) {
     const rx = -11 + i * 7.2;
@@ -1498,7 +2073,6 @@ function drawChameleon(ctx, p, t) {
     ctx.stroke();
   }
 
-  // Plump rounded cartoon body
   ctx.beginPath();
   ctx.ellipse(-2, -1 + breathe * 0.4, 21, 13.5, -0.05, 0, Math.PI * 2);
   ctx.fillStyle = palette.body;
@@ -1507,13 +2081,11 @@ function drawChameleon(ctx, p, t) {
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  // Lighter belly curve
   ctx.beginPath();
   ctx.ellipse(-1, 4.5 + breathe * 0.4, 15, 6.2, 0, 0, Math.PI);
   ctx.fillStyle = palette.belly;
   ctx.fill();
 
-  // Chromatic vertical stripes
   ctx.save();
   ctx.strokeStyle = palette.stripe;
   ctx.lineWidth = 4;
@@ -1526,7 +2098,6 @@ function drawChameleon(ctx, p, t) {
   }
   ctx.restore();
 
-  // Front legs
   ctx.fillStyle = palette.body;
   ctx.lineWidth = 2.6;
   ctx.strokeStyle = OUTLINE_COLOR;
@@ -1537,7 +2108,6 @@ function drawChameleon(ctx, p, t) {
   ctx.fill();
   ctx.stroke();
 
-  // Head & playful casque crown
   ctx.beginPath();
   ctx.moveTo(11, -9 + breathe * 0.5);
   ctx.quadraticCurveTo(18, -24 + breathe * 0.5, 25, -14 + breathe * 0.5);
@@ -1550,13 +2120,11 @@ function drawChameleon(ctx, p, t) {
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  // Rosy cheek
   ctx.fillStyle = 'rgba(255, 112, 166, 0.5)';
   ctx.beginPath();
   ctx.ellipse(24.5, 0.5 + breathe * 0.5, 3.6, 2.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Happy smile (opens slightly while jumping!)
   ctx.beginPath();
   ctx.moveTo(21, 3.2 + breathe * 0.5);
   ctx.quadraticCurveTo(25.5, isJump ? 6.6 : 5.4 + breathe * 0.5, 29, 1.5 + breathe * 0.5);
@@ -1565,7 +2133,6 @@ function drawChameleon(ctx, p, t) {
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  // Iconic big cartoon chameleon turret eye
   const eyeX = 19.5;
   const eyeY = -7 + breathe * 0.5;
   const eyeRadius = isJump || isFall ? 7.3 : 6.8;
@@ -1682,12 +2249,12 @@ function render() {
   drawDistantHillsAndWaterfall(ctx, time);
   drawJungleTrees(ctx, time);
   drawVines(ctx, time);
-  drawMonochordString(ctx, time);
 
   for (const plat of PLATFORMS) {
     drawPlatform(ctx, plat, time);
   }
 
+  drawMonochord(ctx);
   drawFxParticles(ctx);
   drawChameleon(ctx, game.player, time);
   drawPollenAndButterflies(ctx, time);
@@ -1730,6 +2297,10 @@ function init() {
   ui.hueSwatch = document.getElementById('hueSwatch');
   ui.hueLabel = document.getElementById('hueLabel');
   ui.hudState = document.getElementById('hudState');
+  ui.ratioValue = document.getElementById('ratioValue');
+  ui.ratioInterval = document.getElementById('ratioInterval');
+  ui.hudSoundBtn = document.getElementById('hudSoundBtn');
+  ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
 
   resizeCanvas();
   bindEvents();

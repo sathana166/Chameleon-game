@@ -100,7 +100,7 @@
 
           <div class="tip-banner">
             <span class="tip-dot" aria-hidden="true"></span>
-            Jump through the glowing center vine to pluck the monochord!
+            Click strings to pluck &middot; drag the bridge peg or click tick marks to divide ratios!
           </div>
 
           <div class="card-actions">
@@ -124,7 +124,23 @@
           <div class="hud-pill hud-state" id="hudState" aria-live="off">IDLE</div>
         </div>
 
+        <div class="hud-center" id="monochordHud" aria-label="Monochord ratio display and presets">
+          <div class="ratio-readout">
+            <span class="ratio-tag">RATIO</span>
+            <strong id="ratioValue">1 : 1</strong>
+            <span class="ratio-interval" id="ratioInterval">Unison</span>
+          </div>
+          <div class="ratio-presets" role="group" aria-label="Harmonic division presets">
+            <button type="button" class="preset-btn active" data-ratio="0.5" title="1:1 Unison (half / half)">1:1</button>
+            <button type="button" class="preset-btn" data-ratio="0.6" title="3:2 Perfect Fifth">3:2</button>
+            <button type="button" class="preset-btn" data-ratio="0.5714286" title="4:3 Perfect Fourth">4:3</button>
+            <button type="button" class="preset-btn" data-ratio="0.6666667" title="2:1 Octave">2:1</button>
+            <button type="button" class="preset-btn" data-ratio="0.75" title="3:1 Twelfth">3:1</button>
+          </div>
+        </div>
+
         <div class="hud-right">
+          <button type="button" class="hud-pill hud-icon-btn" id="hudSoundBtn" aria-label="Toggle sound" aria-pressed="true" title="Toggle audio">&#128266;</button>
           <button type="button" class="hud-pill hud-icon-btn" id="hudHelpBtn" aria-label="Show instructions" title="Instructions">?</button>
           <button type="button" class="hud-pill hud-icon-btn" id="hudPauseBtn" aria-label="Pause game" title="Pause (P)">&#10074;&#10074;</button>
         </div>
