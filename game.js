@@ -276,6 +276,23 @@ const LEVELS = Object.freeze([
     predatorMultiplier: 1.35,
     introText: 'Bravo! You conquered the unstable Canopy Echoes, linked all 4 pigment pairs, and mastered complex ratios!',
   },
+  {
+    id: 3,
+    badge: 'LVL 3',
+    name: 'Chromatic Labyrinth',
+    requiredPairs: 4,
+    requiredRatios: [
+      { a: 7, b: 5, ratio: 7 / 12, label: '7 : 5', name: 'Tritone', fraction: '7/12 | 5/12', tolerance: 0.016 },
+      { a: 5, b: 3, ratio: 5 / 8, label: '5 : 3', name: 'Maj 6th', fraction: '5/8 | 3/8', tolerance: 0.016 },
+      { a: 5, b: 4, ratio: 5 / 9, label: '5 : 4', name: 'Maj 3rd', fraction: '5/9 | 4/9', tolerance: 0.016 },
+      { a: 3, b: 2, ratio: 3 / 5, label: '3 : 2', name: 'Fifth', fraction: '3/5 | 2/5', tolerance: 0.016 },
+      { a: 4, b: 3, ratio: 4 / 7, label: '4 : 3', name: 'Fourth', fraction: '4/7 | 3/7', tolerance: 0.016 },
+    ],
+    unstableCols: [3, 5, 8, 11, 14, 16],
+    unstablePlatformIds: ['left-stone', 'right-stone', 'left-mid', 'right-mid'],
+    predatorMultiplier: 1.65,
+    introText: 'Mastery achieved! You survived the Chromatic Labyrinth and harmonized every monochord network!',
+  },
 ]);
 
 const levelState = {
@@ -844,14 +861,16 @@ function updatePredatorEyes(dt) {
     }
   }
 
-  // Increasing predator threat system (scales up in Level 2+)
+  // Increasing predator threat system (scales up in Level 2+; active pigment section grants camouflage!)
   if (isPlaying) {
     const mult = getCurrentLevel().predatorMultiplier || 1;
+    const activeSection = pigmentState.sections[game.player.paletteIndex];
+    const camoMult = activeSection && activeSection.active ? 0.55 : 1.0;
     let targetingPressure = 0;
     let trackingCount = 0;
     for (const eye of PREDATOR_EYES) {
       if (eye.state === 'targeting') {
-        targetingPressure += (18 + eye.alert * 18) * mult;
+        targetingPressure += (18 + eye.alert * 18) * mult * camoMult;
       } else if (eye.state === 'tracking') {
         trackingCount += 1;
       }
