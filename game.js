@@ -50,40 +50,52 @@ const CHAMELEON_PALETTES = Object.freeze([
 ]);
 
 /**
- * Staggered chromatic jungle platforms.
- * `solid: true` platforms use full 4-sided AABB collision;
- * `solid: false` elevated platforms are one-way (jump up through, land on top).
+ * Single-screen jungle environment dimensions (20 x 48px ground tiles wide).
+ */
+const TILE_SIZE = 48;
+const GROUND_Y = 492;
+const CENTER_ISLAND_Y = 416;
+
+/**
+ * Single-screen playable layout:
+ * - Continuous 20-tile ground floor (`solid: true`)
+ * - Raised earthen step blocks on left/right corners (`solid: true`, side-wall collisions)
+ * - Staggered jungle platforms (`solid: false`, one-way top landings)
  */
 const PLATFORMS = Object.freeze([
-  { x: -12, y: 470, w: 308, h: 86, style: 'lush', solid: true, flowerSet: [42, 118, 220, 270] },
-  { x: 664, y: 470, w: 308, h: 86, style: 'lush', solid: true, flowerSet: [700, 766, 845, 912] },
-  { x: 348, y: 446, w: 264, h: 64, style: 'island', solid: true, flowerSet: [382, 446, 518, 578] },
-  { x: 256, y: 398, w: 98, h: 30, style: 'stone', solid: false, flowerSet: [286] },
-  { x: 606, y: 398, w: 98, h: 30, style: 'stone', solid: false, flowerSet: [656] },
-  { x: 64, y: 356, w: 204, h: 36, style: 'moss', solid: false, flowerSet: [98, 168, 232] },
-  { x: 692, y: 356, w: 204, h: 36, style: 'moss', solid: false, flowerSet: [728, 796, 864] },
-  { x: 152, y: 262, w: 160, h: 32, style: 'canopy', solid: false, flowerSet: [188, 268] },
-  { x: 648, y: 262, w: 160, h: 32, style: 'canopy', solid: false, flowerSet: [690, 766] },
+  { id: 'ground-floor', x: 0, y: GROUND_Y, w: GAME_WIDTH, h: TILE_SIZE, style: 'ground-tiles', solid: true, tileCount: 20 },
+  { id: 'left-step', x: 0, y: GROUND_Y - TILE_SIZE, w: TILE_SIZE * 2, h: TILE_SIZE, style: 'earth-block', solid: true, tileCount: 2 },
+  { id: 'right-step', x: GAME_WIDTH - TILE_SIZE * 2, y: GROUND_Y - TILE_SIZE, w: TILE_SIZE * 2, h: TILE_SIZE, style: 'earth-block', solid: true, tileCount: 2 },
+  { id: 'center-island', x: 348, y: CENTER_ISLAND_Y, w: 264, h: 32, style: 'island', solid: false, flowerSet: [382, 446, 518, 578] },
+  { id: 'left-mid', x: 96, y: 372, w: 180, h: 30, style: 'moss', solid: false, flowerSet: [128, 192, 248] },
+  { id: 'right-mid', x: 684, y: 372, w: 180, h: 30, style: 'moss', solid: false, flowerSet: [716, 778, 834] },
+  { id: 'left-stone', x: 240, y: 320, w: 108, h: 26, style: 'stone', solid: false, flowerSet: [284] },
+  { id: 'right-stone', x: 612, y: 320, w: 108, h: 26, style: 'stone', solid: false, flowerSet: [676] },
+  { id: 'left-canopy', x: 96, y: 248, w: 168, h: 30, style: 'canopy', solid: false, flowerSet: [134, 224] },
+  { id: 'right-canopy', x: 696, y: 248, w: 168, h: 30, style: 'canopy', solid: false, flowerSet: [736, 826] },
 ]);
 
 /**
- * Hanging vines swaying gently from the jungle canopy.
+ * Interactive hanging vines swaying gently from the jungle canopy.
+ * Passing through a vine adds a spring sway impulse and rustles tiny leaves.
  */
-const VINES = Object.freeze([
-  { x: 54, length: 245, sway: 14, speed: 1.25, phase: 0.4, color: '#28a665', flower: '#ff70b8' },
-  { x: 122, length: 195, sway: 11, speed: 1.5, phase: 1.9, color: '#39c273', flower: '#ffe366' },
-  { x: 224, length: 132, sway: 9, speed: 1.1, phase: 2.8, color: '#22915c', flower: null },
-  { x: 328, length: 82, sway: 6, speed: 1.35, phase: 0.8, color: '#2eb56c', flower: '#5beaff' },
-  { x: 632, length: 88, sway: 7, speed: 1.2, phase: 3.6, color: '#259e61', flower: '#ff96d2' },
-  { x: 744, length: 142, sway: 10, speed: 1.45, phase: 1.2, color: '#35bd71', flower: null },
-  { x: 838, length: 205, sway: 12, speed: 1.15, phase: 2.3, color: '#27a363', flower: '#5beaff' },
-  { x: 908, length: 256, sway: 15, speed: 1.3, phase: 4.1, color: '#1e8c56', flower: '#ffe366' },
-]);
+const VINES = [
+  { x: 54, length: 245, sway: 13, speed: 1.25, phase: 0.4, color: '#28a665', flower: '#ff70b8', push: 0, pushVel: 0 },
+  { x: 122, length: 205, sway: 11, speed: 1.5, phase: 1.9, color: '#39c273', flower: '#ffe366', push: 0, pushVel: 0 },
+  { x: 184, length: 344, sway: 10, speed: 1.05, phase: 0.9, color: '#269e60', flower: null, push: 0, pushVel: 0 },
+  { x: 248, length: 136, sway: 9, speed: 1.15, phase: 2.8, color: '#22915c', flower: null, push: 0, pushVel: 0 },
+  { x: 326, length: 82, sway: 6, speed: 1.35, phase: 0.8, color: '#2eb56c', flower: '#5beaff', push: 0, pushVel: 0 },
+  { x: 634, length: 88, sway: 7, speed: 1.2, phase: 3.6, color: '#259e61', flower: '#ff96d2', push: 0, pushVel: 0 },
+  { x: 712, length: 142, sway: 10, speed: 1.45, phase: 1.2, color: '#35bd71', flower: null, push: 0, pushVel: 0 },
+  { x: 776, length: 340, sway: 10, speed: 1.1, phase: 2.1, color: '#249b5d', flower: null, push: 0, pushVel: 0 },
+  { x: 838, length: 205, sway: 12, speed: 1.18, phase: 2.5, color: '#27a363', flower: '#5beaff', push: 0, pushVel: 0 },
+  { x: 908, length: 256, sway: 14, speed: 1.3, phase: 4.1, color: '#1e8c56', flower: '#ffe366', push: 0, pushVel: 0 },
+];
 
 const MONOCHORD_STRING = Object.freeze({
-  x1: 266,
-  x2: 694,
-  y: 372,
+  x1: 276,
+  x2: 684,
+  y: 348,
 });
 
 const FLOWER_COLORS = ['#ff6ab8', '#ffe15d', '#54e8ff', '#ff9457', '#c77dff'];
@@ -139,14 +151,14 @@ const game = {
   player: {
     // Bottom-center of the explicit AABB collision box
     x: GAME_WIDTH / 2,
-    y: 446,
+    y: CENTER_ISLAND_Y,
     w: 36,
     h: 30,
     vx: 0,
     vy: 0,
     facing: 1,
     grounded: true,
-    groundPlatform: PLATFORMS[2],
+    groundPlatform: PLATFORMS[3],
     coyoteTimer: 0,
     animState: AnimState.IDLE,
     walkCycle: 0,
@@ -277,12 +289,12 @@ function setState(nextState) {
 function resetPlayerToPerch(withBurst = false) {
   const p = game.player;
   p.x = GAME_WIDTH / 2;
-  p.y = 446;
+  p.y = CENTER_ISLAND_Y;
   p.vx = 0;
   p.vy = 0;
   p.facing = 1;
   p.grounded = true;
-  p.groundPlatform = PLATFORMS[2];
+  p.groundPlatform = PLATFORMS[3];
   p.coyoteTimer = PHYSICS.COYOTE_TIME;
   p.animState = AnimState.IDLE;
   p.walkCycle = 0;
@@ -624,10 +636,36 @@ function updatePlayer(dt) {
   updateHud();
 }
 
+function updateVines(dt) {
+  const p = game.player;
+  const pCenterY = p.y - p.h * 0.5;
+  const speedX = Math.abs(p.vx);
+
+  for (const vine of VINES) {
+    // Damped spring back to neutral sway
+    const springForce = -22 * vine.push;
+    const damping = -4.2 * vine.pushVel;
+    vine.pushVel += (springForce + damping) * dt;
+    vine.push += vine.pushVel * dt;
+
+    // Gentle interactive rustle when the chameleon brushes past a vine
+    if (game.state === GameState.PLAYING && speedX > 25 && pCenterY <= vine.length + 12) {
+      const tipSway = Math.sin(game.time * vine.speed + vine.phase) * vine.sway;
+      const u = Math.max(0, Math.min(1, pCenterY / vine.length));
+      const vineXAtPlayer = vine.x + (tipSway + vine.push) * u * u;
+      if (Math.abs(p.x - vineXAtPlayer) < 20) {
+        vine.pushVel += p.vx * 0.45 * dt * 10;
+        vine.pushVel = Math.max(-95, Math.min(95, vine.pushVel));
+      }
+    }
+  }
+}
+
 function update(dt) {
   game.time += dt;
   game.stringVibration = Math.max(0, game.stringVibration - dt * 18);
   updateFxParticles(dt);
+  updateVines(dt);
 
   // Periodic cute chameleon blink
   game.player.blinkTimer -= dt;
@@ -1006,10 +1044,13 @@ function drawJungleTrees(ctx, t) {
     '#beff6b'
   );
 
-  drawMushroom(ctx, 42, 470, 1.0, '#ff63b1', '#fff2d1');
-  drawMushroom(ctx, 78, 470, 0.72, '#ffae36', '#fff2d1');
-  drawMushroom(ctx, 888, 470, 1.02, '#4ce2ff', '#fff2d1');
-  drawMushroom(ctx, 922, 470, 0.68, '#ff63b1', '#fff2d1');
+  // Ground-anchored polka-dot mushrooms on raised earth blocks & tiled floor
+  drawMushroom(ctx, 32, GROUND_Y - TILE_SIZE, 0.92, '#ff63b1', '#fff2d1');
+  drawMushroom(ctx, 64, GROUND_Y - TILE_SIZE, 0.66, '#ffae36', '#fff2d1');
+  drawMushroom(ctx, 134, GROUND_Y, 0.72, '#4ce2ff', '#fff2d1');
+  drawMushroom(ctx, 784, GROUND_Y, 0.74, '#ffae36', '#fff2d1');
+  drawMushroom(ctx, 898, GROUND_Y - TILE_SIZE, 0.94, '#4ce2ff', '#fff2d1');
+  drawMushroom(ctx, 930, GROUND_Y - TILE_SIZE, 0.66, '#ff63b1', '#fff2d1');
 }
 
 function drawMushroom(ctx, x, groundY, scale, capColor, stemColor) {
@@ -1046,8 +1087,8 @@ function drawMushroom(ctx, x, groundY, scale, capColor, stemColor) {
 
 function drawVines(ctx, t) {
   for (const vine of VINES) {
-    const tipSway = Math.sin(t * vine.speed + vine.phase) * vine.sway;
-    const midSway = Math.sin(t * vine.speed + vine.phase - 0.6) * vine.sway * 0.45;
+    const tipSway = Math.sin(t * vine.speed + vine.phase) * vine.sway + vine.push;
+    const midSway = Math.sin(t * vine.speed + vine.phase - 0.6) * vine.sway * 0.45 + vine.push * 0.45;
     const startX = vine.x;
     const startY = -6;
     const ctrlX = vine.x + midSway;
@@ -1142,7 +1183,107 @@ function drawMonochordString(ctx, t) {
   ctx.restore();
 }
 
+function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
+  const dirtShades = [
+    { top: '#8f5a38', mid: '#704328', low: '#4e2e1b' },
+    { top: '#845234', mid: '#683d25', low: '#482a19' },
+    { top: '#955e3a', mid: '#74462a', low: '#52301c' },
+  ];
+  const shade = dirtShades[index % dirtShades.length];
+
+  // Tile body base
+  const tileGrad = ctx.createLinearGradient(tx, ty, tx, ty + size);
+  tileGrad.addColorStop(0, shade.top);
+  tileGrad.addColorStop(0.68, shade.mid);
+  tileGrad.addColorStop(1, shade.low);
+  ctx.fillStyle = tileGrad;
+  ctx.fillRect(tx, ty, size, size);
+
+  // Subtle cartoon beveled stone/earth inner face & mortar seam
+  ctx.strokeStyle = 'rgba(17, 43, 47, 0.34)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(tx + 1, ty + 1, size - 2, size - 2);
+
+  // Soft top-left highlight inside each tile
+  ctx.fillStyle = 'rgba(255, 224, 178, 0.14)';
+  drawRoundedRect(ctx, tx + 6, ty + 18, size - 16, 6, 3);
+  ctx.fill();
+
+  // Stylized embedded pebbles / roots varied by tile index
+  ctx.fillStyle = index % 2 === 0 ? '#5c3721' : '#80685a';
+  ctx.beginPath();
+  ctx.ellipse(tx + 15 + (index % 3) * 6, ty + 31, 6, 3.8, 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (index % 3 === 1) {
+    ctx.fillStyle = '#4f2f1c';
+    ctx.beginPath();
+    ctx.ellipse(tx + 34, ty + 38, 4.5, 3, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Darker stone bedrock lip along the bottom edge of each floor tile
+  ctx.fillStyle = 'rgba(17, 43, 47, 0.28)';
+  ctx.fillRect(tx, ty + size - 7, size, 7);
+
+  // Lush grassy tile cap
+  if (isTopEdge) {
+    ctx.beginPath();
+    ctx.moveTo(tx, ty);
+    ctx.lineTo(tx + size, ty);
+    ctx.lineTo(tx + size, ty + 11);
+    ctx.quadraticCurveTo(tx + size * 0.78, ty + 20, tx + size * 0.56, ty + 12);
+    ctx.quadraticCurveTo(tx + size * 0.28, ty + 21, tx, ty + 11);
+    ctx.closePath();
+
+    const gGrad = ctx.createLinearGradient(tx, ty - 2, tx, ty + 19);
+    gGrad.addColorStop(0, '#9cf55d');
+    gGrad.addColorStop(0.55, '#3fd16c');
+    gGrad.addColorStop(1, '#1fa65c');
+    ctx.fillStyle = gGrad;
+    ctx.fill();
+
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+
+    // Crisp sunlit turf highlight
+    ctx.beginPath();
+    ctx.moveTo(tx + 6, ty + 3.5);
+    ctx.lineTo(tx + size - 6, ty + 3.5);
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(225, 255, 160, 0.78)';
+    ctx.stroke();
+
+    // Occasional little flower sprouting from specific ground tiles
+    if (index === 4 || index === 9 || index === 14 || index === 17) {
+      const bob = Math.sin(t * 2.2 + index) * 1.1;
+      drawFlower(ctx, tx + size * 0.5, ty - 5 + bob, 4.8, FLOWER_COLORS[index % FLOWER_COLORS.length]);
+    }
+  }
+}
+
+function drawTiledGroundPlatform(ctx, plat, t) {
+  ctx.save();
+  const cols = Math.max(1, Math.round(plat.w / TILE_SIZE));
+  for (let i = 0; i < cols; i += 1) {
+    drawGroundTileUnit(ctx, plat.x + i * TILE_SIZE, plat.y, TILE_SIZE, i + (plat.id === 'right-step' ? 12 : 0), true, t);
+  }
+
+  // Crisp outer ink frame around step blocks so they pop against the floor
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.lineWidth = 3.2;
+  ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
+  ctx.restore();
+}
+
 function drawPlatform(ctx, plat, t) {
+  if (plat.style === 'ground-tiles' || plat.style === 'earth-block') {
+    drawTiledGroundPlatform(ctx, plat, t);
+    return;
+  }
+
   const { x, y, w, h, style, flowerSet } = plat;
   const bodyColors =
     style === 'stone'
