@@ -435,6 +435,8 @@ const ui = {
   threatPill: null,
   threatBarFill: null,
   threatPct: null,
+  alertBanner: null,
+  alertText: null,
   presetButtons: [],
   pigmentButtons: [],
 };
@@ -993,8 +995,11 @@ function updateLevel1Hud() {
   ui.targetRatioBar?.classList.toggle('hidden', !showTarget);
   ui.pigmentBar?.classList.toggle('guide-pulse', showGuide && lvl.id === 1 && level1.step === 1);
 
-  if (ui.guideBadge && ui.guideBadge.textContent !== lvl.badge) {
-    ui.guideBadge.textContent = lvl.badge;
+  if (ui.guideBadge) {
+    const badgeLabel = `${lvl.badge} · ${lvl.name}`;
+    if (ui.guideBadge.textContent !== badgeLabel) {
+      ui.guideBadge.textContent = badgeLabel;
+    }
   }
 
   if (!showGuide) return;
@@ -2474,6 +2479,36 @@ function updateVines(dt) {
   }
 }
 
+function updateAlertBanner() {
+  if (!ui.alertBanner || !ui.alertText) return;
+
+  if (game.state !== GameState.PLAYING) {
+    ui.alertBanner.classList.add('hidden');
+    return;
+  }
+
+  let message = '';
+  if (threatState.level >= 65) {
+    message = `WARNING: PREDATOR LOCKING ON (${Math.round(threatState.level)}%)!`;
+  } else {
+    const p = game.player;
+    const onShakingPlatform = p.grounded && p.groundPlatform && unstablePlatforms.get(p.groundPlatform.id)?.state === 'shaking';
+    const onShakingTile =
+      p.grounded &&
+      p.groundPlatform?.id === 'ground-floor' &&
+      unstableTiles.some((t) => t.state === 'shaking' && p.x + p.w * 0.35 > t.x && p.x - p.w * 0.35 < t.x + t.w);
+
+    if (onShakingPlatform || onShakingTile) {
+      message = 'WARNING: UNSTABLE SURFACE COLLAPSING!';
+    }
+  }
+
+  ui.alertBanner.classList.toggle('hidden', !message);
+  if (message && ui.alertText.textContent !== message) {
+    ui.alertText.textContent = message;
+  }
+}
+
 function update(dt) {
   game.time += dt;
   updateFxParticles(dt);
@@ -2485,6 +2520,7 @@ function update(dt) {
   updatePigmentNodes(dt);
   updateRatioChallenge(dt);
   updateLevel1(dt);
+  updateAlertBanner();
 
   game.player.blinkTimer -= dt;
   if (game.player.blinkTimer < -0.14) {
@@ -3860,6 +3896,31 @@ function drawPlatform(ctx, plat, t) {
     drawFlower(ctx, fx, y - 5 + bob, 5.2, petalColor);
   }
 
+  // Countdown fuse bar & timer on shaking unstable platforms
+  if (up && up.state === 'shaking') {
+    const progress = Math.max(0, Math.min(1, 1 - up.timer / UNSTABLE_COLLAPSE_SECONDS));
+    const remaining = Math.max(0, 1 - progress);
+    drawRoundedRect(ctx, x + 8, y - 9, w - 16, 5, 3);
+    ctx.fillStyle = 'rgba(17, 43, 47, 0.72)';
+    ctx.fill();
+
+    if (remaining > 0.02) {
+      drawRoundedRect(ctx, x + 9, y - 8, Math.max(2, (w - 18) * remaining), 3, 2);
+      ctx.fillStyle = progress > 0.68 ? '#ff5447' : progress > 0.35 ? '#ffb038' : '#ffe97a';
+      ctx.fill();
+    }
+
+    ctx.font = '700 10px "Fredoka", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    const label = `${Math.max(0.1, up.timer).toFixed(1)}s`;
+    ctx.strokeText(label, x + w * 0.5, y - 11);
+    ctx.fillStyle = progress > 0.68 ? '#ff8b7d' : '#fff4a8';
+    ctx.fillText(label, x + w * 0.5, y - 11);
+  }
+
   ctx.restore();
 }
 
@@ -4531,6 +4592,8 @@ function init() {
   ui.threatPill = document.getElementById('threatPill');
   ui.threatBarFill = document.getElementById('threatBarFill');
   ui.threatPct = document.getElementById('threatPct');
+  ui.alertBanner = document.getElementById('alertBanner');
+  ui.alertText = document.getElementById('alertText');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
   ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
 

@@ -977,3 +977,32 @@ button.hud-pill:active {
   text-align: right;
   color: var(--ink-deep);
 }
+
+/* Dynamic Warning / Success Banner */
+.alert-banner {
+  position: absolute;
+  bottom: 2.2cqi;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6cqi;
+  padding: 0.45cqi 1.2cqi;
+  border-radius: 999px;
+  border: 0.24cqi solid var(--ink);
+  background: linear-gradient(180deg, #ff7961 0%, #e53935 100%);
+  color: #fffef5;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(10px, 1.35cqi, 14px);
+  letter-spacing: 0.04em;
+  box-shadow: 0 0.3cqi 0 var(--ink), 0 0.7cqi 1.5cqi rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 6;
+  animation: alertPulse 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes alertPulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.04); }
+}
