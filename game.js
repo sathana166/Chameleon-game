@@ -1274,6 +1274,116 @@ function updateRatioChallenge(dt) {
   updateRatioChallengeHud();
 }
 
+const jungleAmbience = {
+  active: false,
+  windGain: null,
+  windSource: null,
+  chirpTimer: 1.5,
+};
+
+function startJungleAmbience() {
+  if (jungleAmbience.active || !monochord.soundEnabled) return;
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+
+  // Soft filtered wind / leaf rustle using looping noise buffer
+  const bufferSize = ctx.sampleRate * 2;
+  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let lastOut = 0;
+  for (let i = 0; i < bufferSize; i += 1) {
+    const white = Math.random() * 2 - 1;
+    data[i] = (lastOut + 0.04 * white) / 1.04;
+    lastOut = data[i];
+  }
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(420, ctx.currentTime);
+  filter.Q.setValueAtTime(0.7, ctx.currentTime);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.035, ctx.currentTime);
+
+  source.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  source.start();
+
+  jungleAmbience.windSource = source;
+  jungleAmbience.windGain = gain;
+  jungleAmbience.active = true;
+}
+
+function stopJungleAmbience() {
+  if (!jungleAmbience.active) return;
+  try {
+    jungleAmbience.windSource?.stop();
+  } catch {
+    // Ignore if already stopped
+  }
+  jungleAmbience.windSource = null;
+  jungleAmbience.windGain = null;
+  jungleAmbience.active = false;
+}
+
+function playJungleChirp() {
+  const ctx = ensureAudioContext();
+  if (!ctx || !monochord.soundEnabled) return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const base = 1100 + Math.random() * 750;
+
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(base, now);
+  osc.frequency.exponentialRampToValueAtTime(base * 1.38, now + 0.06);
+  osc.frequency.exponentialRampToValueAtTime(base * 0.92, now + 0.14);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.025, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+  osc.connect(gain);
+  if (ctx.createStereoPanner) {
+    const panner = ctx.createStereoPanner();
+    panner.pan.setValueAtTime((Math.random() - 0.5) * 1.4, now);
+    gain.connect(panner);
+    panner.connect(ctx.destination);
+  } else {
+    gain.connect(ctx.destination);
+  }
+
+  osc.start(now);
+  osc.stop(now + 0.18);
+}
+
+function playJumpSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(240, now);
+  osc.frequency.exponentialRampToValueAtTime(520, now + 0.11);
+
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.linearRampToValueAtTime(0.09, now + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.14);
+}
+
 function ensureAudioContext() {
   if (!monochord.soundEnabled) return null;
   if (!monochord.audioCtx) {
@@ -2073,7 +2183,10 @@ function bindEvents() {
     ui.hudSoundBtn.setAttribute('aria-pressed', String(monochord.soundEnabled));
     ui.hudSoundBtn.innerHTML = monochord.soundEnabled ? '&#128266;' : '&#128263;';
     if (monochord.soundEnabled) {
+      startJungleAmbience();
       pluckSegment('both', 0.55, 0.5, true);
+    } else {
+      stopJungleAmbience();
     }
   });
 
@@ -2354,6 +2467,7 @@ function executeJump(p) {
   p.scaleX = 0.82;
   p.scaleY = 1.22;
   spawnDustBurst(p.x, p.y, 7, '#f2fff5', 110, 45);
+  playJumpSound();
   if (level1.active && level1.step === 0) {
     level1.didJump = true;
   }
@@ -2511,6 +2625,14 @@ function updateAlertBanner() {
 
 function update(dt) {
   game.time += dt;
+  if (game.state === GameState.PLAYING && monochord.soundEnabled) {
+    startJungleAmbience();
+    jungleAmbience.chirpTimer -= dt;
+    if (jungleAmbience.chirpTimer <= 0) {
+      jungleAmbience.chirpTimer = 3.2 + Math.random() * 4.5;
+      playJungleChirp();
+    }
+  }
   updateFxParticles(dt);
   updateVines(dt);
   updateUnstableTiles(dt);
