@@ -918,3 +918,62 @@ button.hud-pill:active {
 .card-wide {
   width: min(56cqi, 520px);
 }
+
+.ribbon-danger {
+  color: #fffef5;
+  background: linear-gradient(180deg, #ff6b57 0%, #c92a2a 100%);
+}
+
+/* Predator Detection / Threat Meter */
+.threat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45cqi;
+  padding: 0.42cqi 0.78cqi;
+  background: rgba(255, 250, 232, 0.94);
+  border: 0.24cqi solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 0.28cqi 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.threat-pill.danger {
+  background: #ffe0db;
+  animation: threatPulse 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes threatPulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+
+.threat-icon {
+  font-size: clamp(10px, 1.25cqi, 13px);
+  line-height: 1;
+}
+
+.threat-bar {
+  width: 5.2cqi;
+  height: 0.85cqi;
+  background: rgba(17, 43, 47, 0.18);
+  border: 0.16cqi solid var(--ink);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.threat-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3de085 0%, #ffe366 50%, #ff4638 100%);
+  transition: width 0.08s linear;
+}
+
+.threat-pct {
+  font-size: clamp(9px, 1.12cqi, 11px);
+  min-width: 2.6cqi;
+  text-align: right;
+  color: var(--ink-deep);
+}

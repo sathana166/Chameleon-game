@@ -147,6 +147,13 @@
         </div>
 
         <div class="hud-right">
+          <div class="threat-pill" id="threatPill" title="Predator detection meter" aria-live="polite">
+            <span class="threat-icon" aria-hidden="true">&#128065;</span>
+            <div class="threat-bar" aria-hidden="true">
+              <div class="threat-bar-fill" id="threatBarFill"></div>
+            </div>
+            <span class="threat-pct" id="threatPct">0%</span>
+          </div>
           <button type="button" class="hud-pill hud-icon-btn" id="hudResetBtn" aria-label="Reset pigment nodes" title="Reset pigment nodes">&#8635;</button>
           <button type="button" class="hud-pill hud-icon-btn" id="hudSoundBtn" aria-label="Toggle sound" aria-pressed="true" title="Toggle audio">&#128266;</button>
           <button type="button" class="hud-pill hud-icon-btn" id="hudHelpBtn" aria-label="Show instructions" title="Instructions">?</button>
@@ -197,6 +204,18 @@
             <button type="button" class="cartoon-btn btn-secondary btn-sm" id="replayLevelBtn">Replay</button>
             <button type="button" class="cartoon-btn btn-info btn-sm" id="keepExploringBtn">Free Play</button>
             <button type="button" class="cartoon-btn btn-play btn-sm" id="nextLevelBtn">Next Level &rarr;</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game Over (Predator Threat 100%) Modal -->
+      <section class="ui-overlay modal-backdrop hidden" id="gameOverScreen" aria-label="Game over" aria-modal="true" role="dialog">
+        <div class="cartoon-card card-compact">
+          <div class="card-ribbon ribbon-danger">SPOTTED!</div>
+          <p class="card-intro">The jungle predators locked onto you! Keep moving or stay out of their targeting range.</p>
+          <div class="pause-actions">
+            <button type="button" class="cartoon-btn btn-play btn-sm" id="retryLevelBtn">Retry Level</button>
+            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="gameOverMenuBtn">Title Screen</button>
           </div>
         </div>
       </section>

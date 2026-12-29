@@ -32,6 +32,7 @@ const GameState = Object.freeze({
   INSTRUCTIONS: 'instructions',
   PLAYING: 'playing',
   PAUSED: 'paused',
+  GAME_OVER: 'gameover',
 });
 
 const AnimState = Object.freeze({
@@ -303,6 +304,12 @@ const LEVEL1_STEPS = Object.freeze([
   { text: 'Walk the center island (or use [ / ]) to lock all required ratios!' },
 ]);
 
+const threatState = {
+  level: 0,
+  max: 100,
+  alarmTimer: 0,
+};
+
 const ui = {
   titleScreen: null,
   instructionsScreen: null,
@@ -333,6 +340,10 @@ const ui = {
   levelCompleteSkills: null,
   nextLevelBtn: null,
   replayLevelBtn: null,
+  gameOverScreen: null,
+  threatPill: null,
+  threatBarFill: null,
+  threatPct: null,
   presetButtons: [],
   pigmentButtons: [],
 };
@@ -664,6 +675,47 @@ function updateUnstableTiles(dt) {
   }
 }
 
+function playCaughtSound() {
+  const notes = [330, 261.63, 196, 130.81];
+  notes.forEach((freq, idx) => {
+    window.setTimeout(() => {
+      playStringTone(freq, 0.7, 0);
+    }, idx * 80);
+  });
+}
+
+function updateThreatHud() {
+  const pct = Math.min(100, Math.max(0, Math.round(threatState.level)));
+  if (ui.threatBarFill) {
+    ui.threatBarFill.style.width = `${pct}%`;
+  }
+  if (ui.threatPct && ui.threatPct.textContent !== `${pct}%`) {
+    ui.threatPct.textContent = `${pct}%`;
+  }
+  if (ui.threatPill) {
+    ui.threatPill.classList.toggle('danger', pct >= 70);
+  }
+}
+
+function resetThreat() {
+  threatState.level = 0;
+  threatState.alarmTimer = 0;
+  for (const eye of PREDATOR_EYES) {
+    eye.state = 'hidden';
+    eye.alert = 0;
+    eye.warnPop = 0;
+  }
+  updateThreatHud();
+}
+
+function triggerGameOver() {
+  if (game.state === GameState.GAME_OVER) return;
+  clearInput();
+  setState(GameState.GAME_OVER);
+  playCaughtSound();
+  spawnColorBurst(game.player.x, game.player.y - game.player.h * 0.5, '#ff4638', 18);
+}
+
 function updatePredatorEyes(dt) {
   const p = game.player;
   const px = p.x;
@@ -715,6 +767,40 @@ function updatePredatorEyes(dt) {
       eye.blinkTimer = 2.4 + Math.random() * 2.8;
     } else if (eye.state === 'targeting' && eye.blinkTimer < 0.2) {
       eye.blinkTimer = 1.8;
+    }
+  }
+
+  // Increasing predator threat system
+  if (isPlaying) {
+    let targetingPressure = 0;
+    let trackingCount = 0;
+    for (const eye of PREDATOR_EYES) {
+      if (eye.state === 'targeting') {
+        targetingPressure += 18 + eye.alert * 18;
+      } else if (eye.state === 'tracking') {
+        trackingCount += 1;
+      }
+    }
+
+    if (targetingPressure > 0) {
+      threatState.level = Math.min(threatState.max, threatState.level + targetingPressure * dt);
+      if (threatState.level >= 70) {
+        threatState.alarmTimer -= dt;
+        if (threatState.alarmTimer <= 0) {
+          threatState.alarmTimer = 0.52;
+          playTileCrackSound(310);
+        }
+      }
+    } else {
+      const decay = trackingCount > 0 ? 7 : 15;
+      threatState.level = Math.max(0, threatState.level - decay * dt);
+      threatState.alarmTimer = 0;
+    }
+
+    updateThreatHud();
+
+    if (threatState.level >= threatState.max) {
+      triggerGameOver();
     }
   }
 }
@@ -1669,6 +1755,7 @@ function setState(nextState) {
     nextState !== GameState.PLAYING && nextState !== GameState.PAUSED
   );
   ui.pauseScreen?.classList.toggle('hidden', nextState !== GameState.PAUSED);
+  ui.gameOverScreen?.classList.toggle('hidden', nextState !== GameState.GAME_OVER);
 
   if (nextState === GameState.TITLE) {
     resetPlayerToPerch();
@@ -1714,6 +1801,7 @@ function startLevel(index = 0) {
 
   const lvl = getCurrentLevel();
   initUnstableTiles(lvl);
+  resetThreat();
   resetPlayerToPerch(true);
   resetPigmentPuzzle(false);
   resetRatioChallenge();
@@ -1856,6 +1944,14 @@ function bindEvents() {
 
   document.getElementById('nextLevelBtn')?.addEventListener('click', () => {
     startLevel(levelState.currentIndex + 1);
+  });
+
+  document.getElementById('retryLevelBtn')?.addEventListener('click', () => {
+    startLevel(levelState.currentIndex);
+  });
+
+  document.getElementById('gameOverMenuBtn')?.addEventListener('click', () => {
+    setState(GameState.TITLE);
   });
 
   document.getElementById('keepExploringBtn')?.addEventListener('click', () => {
@@ -4197,6 +4293,30 @@ function drawPredatorWarnings(ctx, t) {
   }
 }
 
+function drawThreatVignette(ctx) {
+  if (game.state !== GameState.PLAYING && game.state !== GameState.GAME_OVER) return;
+  if (threatState.level < 55) return;
+
+  const intensity = Math.min(1, (threatState.level - 55) / 45);
+  const pulse = 0.72 + Math.sin(game.time * 9) * 0.28;
+  const alpha = (intensity * 0.34 * pulse).toFixed(3);
+
+  ctx.save();
+  const grad = ctx.createRadialGradient(
+    GAME_WIDTH / 2,
+    GAME_HEIGHT / 2,
+    GAME_HEIGHT * 0.32,
+    GAME_WIDTH / 2,
+    GAME_HEIGHT / 2,
+    GAME_WIDTH * 0.62
+  );
+  grad.addColorStop(0, 'rgba(255, 42, 34, 0)');
+  grad.addColorStop(1, `rgba(255, 42, 34, ${alpha})`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.restore();
+}
+
 function render() {
   const { ctx, time } = game;
   if (!ctx) return;
@@ -4219,6 +4339,7 @@ function render() {
   drawLevel1Hints(ctx, time);
   drawPollenAndButterflies(ctx, time);
   drawForegroundFoliage(ctx, time);
+  drawThreatVignette(ctx);
 }
 
 function gameLoop(timestamp) {
@@ -4279,6 +4400,10 @@ function init() {
   ui.levelCompleteSkills = document.getElementById('levelCompleteSkills');
   ui.nextLevelBtn = document.getElementById('nextLevelBtn');
   ui.replayLevelBtn = document.getElementById('replayLevelBtn');
+  ui.gameOverScreen = document.getElementById('gameOverScreen');
+  ui.threatPill = document.getElementById('threatPill');
+  ui.threatBarFill = document.getElementById('threatBarFill');
+  ui.threatPct = document.getElementById('threatPct');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
   ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
 
