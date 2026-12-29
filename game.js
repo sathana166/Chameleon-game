@@ -254,11 +254,65 @@ const level1 = {
   completeDelayTimer: 0,
 };
 
+/**
+ * Level definitions with explicit objectives, required ratios, and unstable floor tiles.
+ */
+const LEVELS = Object.freeze([
+  {
+    id: 1,
+    badge: 'LVL 1',
+    name: 'Sunlit Glade',
+    requiredPairs: 1,
+    requiredRatios: [
+      { a: 1, b: 1, ratio: 1 / 2, label: '1 : 1', name: 'Unison', fraction: '1/2 | 1/2', tolerance: 0.018 },
+      { a: 3, b: 2, ratio: 3 / 5, label: '3 : 2', name: 'Fifth', fraction: '3/5 | 2/5', tolerance: 0.018 },
+    ],
+    unstableCols: [5, 14],
+    introText: 'Awesome job in the Sunlit Glade! All objectives and required ratios are locked in.',
+  },
+  {
+    id: 2,
+    badge: 'LVL 2',
+    name: 'Canopy Echoes',
+    requiredPairs: 2,
+    requiredRatios: [
+      { a: 4, b: 3, ratio: 4 / 7, label: '4 : 3', name: 'Fourth', fraction: '4/7 | 3/7', tolerance: 0.018 },
+      { a: 2, b: 1, ratio: 2 / 3, label: '2 : 1', name: 'Octave', fraction: '2/3 | 1/3', tolerance: 0.018 },
+      { a: 3, b: 1, ratio: 3 / 4, label: '3 : 1', name: 'Twelfth', fraction: '3/4 | 1/4', tolerance: 0.018 },
+    ],
+    unstableCols: [4, 8, 11, 15],
+    introText: 'Bravo! You conquered the unstable Canopy Echoes and harmonized every ratio!',
+  },
+]);
+
+const levelState = {
+  currentIndex: 0,
+  freePlay: false,
+  allRatiosBannerTimer: 0,
+  allRatiosCelebrated: false,
+  pairsLinked: 0,
+  ratiosSolved: 0,
+};
+
+let unstableTiles = [];
+
+const level1 = {
+  active: true,
+  completed: false,
+  step: 0, // 0: Movement, 1: Pigment, 2: Link Node Pair, 3: String Ratios
+  distanceWalked: 0,
+  didJump: false,
+  didShiftPigment: false,
+  didLinkPair: false,
+  didLockRatio: false,
+  completeDelayTimer: 0,
+};
+
 const LEVEL1_STEPS = Object.freeze([
   { text: 'Walk with A / D (or ← / →) and press Space to jump!' },
   { text: 'Shift pigment! Press C (or 1–4) to change string color!' },
   { text: 'Link a matching pair! Touch or press F on 2 Emerald nodes!' },
-  { text: 'Walk the center island (or use [ / ]) to lock ratio 3 : 2!' },
+  { text: 'Walk the center island (or use [ / ]) to lock all required ratios!' },
 ]);
 
 const ui = {
@@ -281,10 +335,16 @@ const ui = {
   targetHint: null,
   targetProgress: null,
   levelGuideBar: null,
+  guideBadge: null,
   guideText: null,
   guideCheck: null,
   guideDots: [],
   levelCompleteScreen: null,
+  levelCompleteRibbon: null,
+  levelCompleteIntro: null,
+  levelCompleteSkills: null,
+  nextLevelBtn: null,
+  replayLevelBtn: null,
   presetButtons: [],
   pigmentButtons: [],
 };
@@ -411,8 +471,131 @@ function computeMonochordMetrics(ratio) {
   };
 }
 
+function getCurrentLevel() {
+  return LEVELS[levelState.currentIndex] || LEVELS[0];
+}
+
+function getActiveTargetList() {
+  return levelState.freePlay ? TARGET_RATIOS : getCurrentLevel().requiredRatios;
+}
+
 function getCurrentTarget() {
-  return TARGET_RATIOS[ratioChallenge.index % TARGET_RATIOS.length];
+  const list = getActiveTargetList();
+  return list[ratioChallenge.index % list.length];
+}
+
+function initUnstableTiles(level) {
+  unstableTiles = (level.unstableCols || []).map((col) => ({
+    col,
+    x: col * TILE_SIZE,
+    y: GROUND_Y,
+    w: TILE_SIZE,
+    h: TILE_SIZE,
+    state: 'solid', // 'solid' | 'shaking' | 'broken'
+    timer: 0,
+    shakeX: 0,
+    fallY: 0,
+    alpha: 1,
+    crumbleTimer: 0,
+  }));
+}
+
+function getUnstableTileByCol(col) {
+  return unstableTiles.find((t) => t.col === col) || null;
+}
+
+function isFloorSolidUnderFootSpan(leftX, rightX) {
+  const startCol = Math.max(0, Math.floor(leftX / TILE_SIZE));
+  const endCol = Math.min(19, Math.floor(rightX / TILE_SIZE));
+  for (let col = startCol; col <= endCol; col += 1) {
+    const ut = getUnstableTileByCol(col);
+    if (!ut || ut.state !== 'broken') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function playTileCrackSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(160, now);
+  osc.frequency.exponentialRampToValueAtTime(72, now + 0.09);
+  gain.gain.setValueAtTime(0.08, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.12);
+}
+
+function playTileBreakSound() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(135, now);
+  osc.frequency.exponentialRampToValueAtTime(48, now + 0.22);
+  gain.gain.setValueAtTime(0.14, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.25);
+}
+
+function updateUnstableTiles(dt) {
+  const p = game.player;
+
+  for (const tile of unstableTiles) {
+    if (tile.state === 'solid') {
+      // Trigger crack & shake when the chameleon stands on top of this unstable tile
+      const standingOnFloor = p.grounded && p.groundPlatform && p.groundPlatform.id === 'ground-floor';
+      if (game.state === GameState.PLAYING && standingOnFloor) {
+        const overlapsTile = p.x + p.w * 0.35 > tile.x && p.x - p.w * 0.35 < tile.x + tile.w;
+        if (overlapsTile) {
+          tile.state = 'shaking';
+          tile.timer = 0.65;
+          tile.crumbleTimer = 0;
+          playTileCrackSound();
+          spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 4, '#ffe599', 65, 32);
+        }
+      }
+    } else if (tile.state === 'shaking') {
+      tile.timer -= dt;
+      tile.shakeX = Math.sin(game.time * 58) * 3.2;
+      tile.crumbleTimer -= dt;
+      if (tile.crumbleTimer <= 0) {
+        tile.crumbleTimer = 0.14;
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + tile.h * 0.6, 2, '#d4a359', 45, 10);
+      }
+      if (tile.timer <= 0) {
+        tile.state = 'broken';
+        tile.timer = 2.8;
+        tile.shakeX = 0;
+        tile.fallY = 0;
+        tile.alpha = 1;
+        playTileBreakSound();
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 12, 8, '#e6b873', 95, 45);
+      }
+    } else if (tile.state === 'broken') {
+      tile.fallY += 260 * dt;
+      tile.alpha = Math.max(0, tile.alpha - dt * 2.2);
+      tile.timer -= dt;
+      if (tile.timer <= 0) {
+        tile.state = 'solid';
+        tile.fallY = 0;
+        tile.alpha = 1;
+        spawnDustBurst(tile.x + tile.w * 0.5, tile.y + 4, 5, '#b8ff9e', 70, 38);
+      }
+    }
+  }
 }
 
 function evaluateTargetRatio(ratio, target) {
@@ -469,17 +652,73 @@ function playLevelCompleteFanfare() {
   });
 }
 
+function showLevelCompleteModal() {
+  const lvl = getCurrentLevel();
+  const hasNext = levelState.currentIndex < LEVELS.length - 1;
+
+  if (ui.levelCompleteRibbon) {
+    ui.levelCompleteRibbon.textContent = `LEVEL ${lvl.id} COMPLETE!`;
+  }
+  if (ui.levelCompleteIntro) {
+    ui.levelCompleteIntro.textContent = lvl.introText;
+  }
+  if (ui.levelCompleteSkills) {
+    const ratioList = lvl.requiredRatios.map((r) => r.label).join(', ');
+    ui.levelCompleteSkills.innerHTML =
+      lvl.id === 1
+        ? `<li>&#10003; Movement &amp; Jump</li><li>&#10003; Pigment Shift</li><li>&#10003; ${lvl.requiredPairs} Node Pair</li><li>&#10003; Ratios (${ratioList})</li>`
+        : `<li>&#10003; Unstable Tiles</li><li>&#10003; Pigment Shift</li><li>&#10003; ${lvl.requiredPairs} Node Pairs</li><li>&#10003; Ratios (${ratioList})</li>`;
+  }
+  if (ui.nextLevelBtn) {
+    ui.nextLevelBtn.style.display = hasNext ? 'inline-flex' : 'none';
+  }
+  if (ui.replayLevelBtn) {
+    ui.replayLevelBtn.textContent = hasNext ? `Replay Lvl ${lvl.id}` : 'Replay Lvl 2';
+  }
+
+  ui.levelCompleteScreen?.classList.remove('hidden');
+  playLevelCompleteFanfare();
+}
+
 function updateLevel1Hud() {
-  const showGuide = game.state === GameState.PLAYING && level1.active && !level1.completed;
+  const lvl = getCurrentLevel();
+  const showGuide =
+    game.state === GameState.PLAYING && !levelState.freePlay && level1.active && !level1.completed;
   const showTarget =
-    game.state === GameState.PLAYING && (!level1.active || level1.step >= 3);
+    game.state === GameState.PLAYING && (levelState.freePlay || lvl.id > 1 || !level1.active || level1.step >= 3);
 
   ui.levelGuideBar?.classList.toggle('hidden', !showGuide);
   ui.levelGuideBar?.classList.toggle('below-target', showGuide && showTarget);
   ui.targetRatioBar?.classList.toggle('hidden', !showTarget);
-  ui.pigmentBar?.classList.toggle('guide-pulse', showGuide && level1.step === 1);
+  ui.pigmentBar?.classList.toggle('guide-pulse', showGuide && lvl.id === 1 && level1.step === 1);
+
+  if (ui.guideBadge && ui.guideBadge.textContent !== lvl.badge) {
+    ui.guideBadge.textContent = lvl.badge;
+  }
 
   if (!showGuide) return;
+
+  if (lvl.id > 1) {
+    const pairsDone = Math.min(lvl.requiredPairs, getActiveSectionCount());
+    const ratiosDone = Math.min(lvl.requiredRatios.length, ratioChallenge.solvedCount);
+    const msg =
+      ratiosDone < lvl.requiredRatios.length
+        ? `Watch unstable floor tiles! Link ${lvl.requiredPairs} pairs & lock all ${lvl.requiredRatios.length} ratios!`
+        : pairsDone < lvl.requiredPairs
+          ? `All ratios correct! Now link ${lvl.requiredPairs - pairsDone} more pigment pair!`
+          : 'All Level 2 objectives complete!';
+    if (ui.guideText && ui.guideText.textContent !== msg) ui.guideText.textContent = msg;
+
+    const status = `Pairs ${pairsDone}/${lvl.requiredPairs} · Ratios ${ratiosDone}/${lvl.requiredRatios.length}`;
+    if (ui.guideCheck && ui.guideCheck.textContent !== status) ui.guideCheck.textContent = status;
+
+    for (const dot of ui.guideDots) {
+      const idx = Number(dot.dataset.step);
+      dot.classList.toggle('done', (idx < 2 && pairsDone >= lvl.requiredPairs) || (idx >= 2 && ratiosDone >= lvl.requiredRatios.length));
+      dot.classList.toggle('active', !dot.classList.contains('done'));
+    }
+    return;
+  }
 
   const stepDef = LEVEL1_STEPS[level1.step] || LEVEL1_STEPS[0];
   if (ui.guideText && ui.guideText.textContent !== stepDef.text) {
@@ -493,9 +732,9 @@ function updateLevel1Hud() {
   } else if (level1.step === 1) {
     checkLabel = `Shift ${level1.didShiftPigment ? '✓' : '○'}`;
   } else if (level1.step === 2) {
-    checkLabel = `Pair ${level1.didLinkPair ? '✓' : '○'}`;
+    checkLabel = `Pair ${getActiveSectionCount()}/${lvl.requiredPairs}`;
   } else {
-    checkLabel = `3:2 ${level1.didLockRatio ? '✓' : '○'}`;
+    checkLabel = `Ratios ${Math.min(lvl.requiredRatios.length, ratioChallenge.solvedCount)}/${lvl.requiredRatios.length}`;
   }
   if (ui.guideCheck && ui.guideCheck.textContent !== checkLabel) {
     ui.guideCheck.textContent = checkLabel;
@@ -517,14 +756,18 @@ function advanceLevel1Step(completedLabel) {
 
   if (level1.step >= LEVEL1_STEPS.length) {
     level1.step = LEVEL1_STEPS.length;
-    level1.completeDelayTimer = 0.85;
+    level1.completeDelayTimer = 1.05;
   }
   updateLevel1Hud();
 }
 
 function updateLevel1(dt) {
-  if (game.state !== GameState.PLAYING || !level1.active || level1.completed) {
+  if (game.state !== GameState.PLAYING || levelState.freePlay || !level1.active || level1.completed) {
     return;
+  }
+
+  if (levelState.allRatiosBannerTimer > 0) {
+    levelState.allRatiosBannerTimer = Math.max(0, levelState.allRatiosBannerTimer - dt);
   }
 
   if (level1.completeDelayTimer > 0) {
@@ -534,8 +777,21 @@ function updateLevel1(dt) {
       level1.active = false;
       clearInput();
       updateLevel1Hud();
-      ui.levelCompleteScreen?.classList.remove('hidden');
-      playLevelCompleteFanfare();
+      showLevelCompleteModal();
+    }
+    return;
+  }
+
+  const lvl = getCurrentLevel();
+
+  // Level 2+ objective completion check
+  if (lvl.id > 1) {
+    const pairsDone = getActiveSectionCount() >= lvl.requiredPairs;
+    const ratiosDone = ratioChallenge.solvedCount >= lvl.requiredRatios.length;
+    if (pairsDone && ratiosDone) {
+      level1.completeDelayTimer = 1.1;
+    } else {
+      updateLevel1Hud();
     }
     return;
   }
@@ -551,16 +807,21 @@ function updateLevel1(dt) {
     }
   } else if (level1.step === 1 && level1.didShiftPigment) {
     advanceLevel1Step('PIGMENT SHIFT ✓');
-  } else if (level1.step === 2 && level1.didLinkPair) {
+  } else if (level1.step === 2 && getActiveSectionCount() >= lvl.requiredPairs) {
     advanceLevel1Step('NODE LINKED ✓');
-  } else if (level1.step === 3 && level1.didLockRatio) {
-    advanceLevel1Step('RATIO 3 : 2 ✓');
+  } else if (level1.step === 3) {
+    if (ratioChallenge.solvedCount >= lvl.requiredRatios.length && getActiveSectionCount() >= lvl.requiredPairs) {
+      advanceLevel1Step('ALL RATIOS ✓');
+    } else {
+      updateLevel1Hud();
+    }
   }
 }
 
 function updateRatioChallengeHud() {
   if (!ui.targetRatioBar) return;
 
+  const activeList = getActiveTargetList();
   const target = getCurrentTarget();
   const evalResult = evaluateTargetRatio(monochord.bridgeRatio, target);
 
@@ -590,8 +851,8 @@ function updateRatioChallengeHud() {
   }
 
   const progText = ratioChallenge.allSolved
-    ? '6/6 ★'
-    : `${ratioChallenge.solvedCount}/${TARGET_RATIOS.length}`;
+    ? `${activeList.length}/${activeList.length} ★`
+    : `${Math.min(activeList.length, ratioChallenge.solvedCount)}/${activeList.length}`;
   if (ui.targetProgress && ui.targetProgress.textContent !== progText) {
     ui.targetProgress.textContent = progText;
   }
@@ -653,10 +914,11 @@ function updateRatioChallenge(dt) {
   }
 
   // 3. Cooldown after matching before advancing to the next ratio challenge
+  const activeList = getActiveTargetList();
   if (ratioChallenge.nextTargetCooldown > 0) {
     ratioChallenge.nextTargetCooldown -= dt;
     if (ratioChallenge.nextTargetCooldown <= 0) {
-      ratioChallenge.index = (ratioChallenge.index + 1) % TARGET_RATIOS.length;
+      ratioChallenge.index = (ratioChallenge.index + 1) % activeList.length;
       ratioChallenge.holdTimer = 0;
     }
     updateRatioChallengeHud();
@@ -670,28 +932,32 @@ function updateRatioChallenge(dt) {
   if (evalResult.isExact) {
     ratioChallenge.holdTimer += dt;
     if (ratioChallenge.holdTimer >= ratioChallenge.holdRequired) {
-      // Snap cleanly to the exact mathematical division & celebrate!
       monochord.bridgeRatio = target.ratio;
       ratioChallenge.holdTimer = 0;
       ratioChallenge.lastMatchedText = `${target.label}`;
       ratioChallenge.matchedBannerTimer = 1.9;
-      ratioChallenge.nextTargetCooldown = 1.5;
+      ratioChallenge.nextTargetCooldown = 1.45;
       ratioChallenge.shockwaveRadius = 12;
       ratioChallenge.shockwaveAlpha = 1;
 
-      if (ratioChallenge.solvedCount < TARGET_RATIOS.length) {
+      if (ratioChallenge.solvedCount < activeList.length) {
         ratioChallenge.solvedCount += 1;
-        if (ratioChallenge.solvedCount === TARGET_RATIOS.length) {
+        if (ratioChallenge.solvedCount === activeList.length) {
           ratioChallenge.allSolved = true;
+          levelState.allRatiosCelebrated = true;
+          levelState.allRatiosBannerTimer = 2.6;
+          spawnFloatingText(GAME_WIDTH / 2, monochord.y - 78, 'ALL REQUIRED RATIOS CORRECT! ★', '#ffe366');
+          playLevelCompleteFanfare();
         }
       }
 
       const bx = getBridgeX();
       spawnColorBurst(bx, monochord.y, '#ffe366', 18);
       spawnColorBurst(bx, monochord.y, '#3de085', 10);
+      spawnRippleRing(bx, monochord.y, '#ffe366', 64);
       pluckSegment('both', 1.15, 0.5, true);
 
-      if (level1.active && level1.step === 3 && target.label === '3 : 2') {
+      if (ratioChallenge.allSolved) {
         level1.didLockRatio = true;
       }
     }
@@ -1319,14 +1585,26 @@ function resetPlayerToPerch(withBurst = false) {
   }
 }
 
-function startGame() {
+function startLevel(index = 0) {
+  levelState.currentIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+  levelState.freePlay = false;
+  levelState.allRatiosBannerTimer = 0;
+  levelState.allRatiosCelebrated = false;
+
+  const lvl = getCurrentLevel();
+  initUnstableTiles(lvl);
   resetPlayerToPerch(true);
   resetPigmentPuzzle(false);
   resetRatioChallenge();
   resetLevel1Guide(true);
-  monochord.bridgeRatio = 0.5;
+  // Start Level 1 slightly offset from 1:1 so the player actively tunes the first ratio
+  monochord.bridgeRatio = lvl.id === 1 ? 0.36 : 0.5;
   setState(GameState.PLAYING);
   pluckSegment('both', 0.72, 0.5, true);
+}
+
+function startGame() {
+  startLevel(0);
 }
 
 function openInstructions(fromState) {
@@ -1451,10 +1729,17 @@ function bindEvents() {
 
   document.getElementById('skipGuideBtn')?.addEventListener('click', skipLevel1Guide);
 
-  document.getElementById('replayLevelBtn')?.addEventListener('click', startGame);
+  document.getElementById('replayLevelBtn')?.addEventListener('click', () => {
+    startLevel(levelState.currentIndex);
+  });
+
+  document.getElementById('nextLevelBtn')?.addEventListener('click', () => {
+    startLevel(levelState.currentIndex + 1);
+  });
 
   document.getElementById('keepExploringBtn')?.addEventListener('click', () => {
     ui.levelCompleteScreen?.classList.add('hidden');
+    levelState.freePlay = true;
     level1.active = false;
     level1.completed = true;
     updateLevel1Hud();
@@ -1720,6 +2005,10 @@ function resolveVerticalCollisions(p, prevBottom, prevTop) {
     if (!overlapsX) continue;
 
     if (p.vy >= 0 && prevBottom <= platTop + 8 && p.y >= platTop) {
+      // Allow falling cleanly through broken unstable floor tiles!
+      if (plat.id === 'ground-floor' && !isFloorSolidUnderFootSpan(p.x - halfW + 4, p.x + halfW - 4)) {
+        continue;
+      }
       p.y = platTop;
       p.vy = 0;
       p.grounded = true;
@@ -1873,6 +2162,7 @@ function update(dt) {
   game.time += dt;
   updateFxParticles(dt);
   updateVines(dt);
+  updateUnstableTiles(dt);
   updateMonochord(dt);
   updatePigmentNodes(dt);
   updateRatioChallenge(dt);
@@ -2966,16 +3256,95 @@ function drawGroundTileUnit(ctx, tx, ty, size, index, isTopEdge, t) {
   }
 }
 
+function drawUnstableGroundTile(ctx, tile) {
+  ctx.save();
+
+  if (tile.state === 'broken') {
+    // Faint dashed ghost outline counting down until respawn
+    const respawnProgress = 1 - Math.max(0, tile.timer / 2.8);
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = `rgba(255, 224, 128, ${(0.25 + respawnProgress * 0.55).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(tile.x + 2, tile.y + 2, tile.w - 4, tile.h - 4);
+    ctx.setLineDash([]);
+
+    // Draw falling crumbling tile fragment if still fading
+    if (tile.alpha > 0.04) {
+      ctx.globalAlpha = tile.alpha;
+      ctx.translate(0, tile.fallY);
+    } else {
+      ctx.restore();
+      return;
+    }
+  } else if (tile.state === 'shaking') {
+    ctx.translate(tile.shakeX, 0);
+  }
+
+  const { x, y, w, h } = tile;
+
+  // Warm cracked amber-clay unstable tile body
+  const tGrad = ctx.createLinearGradient(x, y, x, y + h);
+  if (tile.state === 'shaking') {
+    tGrad.addColorStop(0, '#ffae52');
+    tGrad.addColorStop(0.65, '#d46628');
+    tGrad.addColorStop(1, '#8c3518');
+  } else {
+    tGrad.addColorStop(0, '#c28c4e');
+    tGrad.addColorStop(0.65, '#915f2e');
+    tGrad.addColorStop(1, '#613c1b');
+  }
+  ctx.fillStyle = tGrad;
+  ctx.fillRect(x, y, w, h);
+
+  // Subtle warning moss/amber cap
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + 11);
+  ctx.quadraticCurveTo(x + w * 0.5, y + 19, x, y + 11);
+  ctx.closePath();
+  ctx.fillStyle = tile.state === 'shaking' ? '#ff7d47' : '#d8df54';
+  ctx.fill();
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.stroke();
+
+  // Crisp cartoon fracture cracks signaling "unstable!"
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.lineWidth = tile.state === 'shaking' ? 2.8 : 2.1;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + 12, y + 8);
+  ctx.lineTo(x + 19, y + 22);
+  ctx.lineTo(x + 15, y + 34);
+  ctx.moveTo(x + 19, y + 22);
+  ctx.lineTo(x + 31, y + 28);
+  ctx.lineTo(x + 36, y + 40);
+  ctx.stroke();
+
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.lineWidth = 2.6;
+  ctx.strokeRect(x + 1, y + 1, w - 2, h - 2);
+  ctx.restore();
+}
+
 function drawTiledGroundPlatform(ctx, plat, t) {
   ctx.save();
   const cols = Math.max(1, Math.round(plat.w / TILE_SIZE));
   for (let i = 0; i < cols; i += 1) {
-    drawGroundTileUnit(ctx, plat.x + i * TILE_SIZE, plat.y, TILE_SIZE, i + (plat.id === 'right-step' ? 12 : 0), true, t);
+    const unstable = plat.id === 'ground-floor' ? getUnstableTileByCol(i) : null;
+    if (unstable) {
+      drawUnstableGroundTile(ctx, unstable);
+    } else {
+      drawGroundTileUnit(ctx, plat.x + i * TILE_SIZE, plat.y, TILE_SIZE, i + (plat.id === 'right-step' ? 12 : 0), true, t);
+    }
   }
 
-  ctx.strokeStyle = OUTLINE_COLOR;
-  ctx.lineWidth = 3.2;
-  ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
+  if (plat.id !== 'ground-floor') {
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.lineWidth = 3.2;
+    ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
+  }
   ctx.restore();
 }
 
@@ -3562,12 +3931,20 @@ function init() {
   ui.targetHint = document.getElementById('targetHint');
   ui.targetProgress = document.getElementById('targetProgress');
   ui.levelGuideBar = document.getElementById('levelGuideBar');
+  ui.guideBadge = document.getElementById('guideBadge');
   ui.guideText = document.getElementById('guideText');
   ui.guideCheck = document.getElementById('guideCheck');
   ui.guideDots = Array.from(document.querySelectorAll('.guide-dot'));
   ui.levelCompleteScreen = document.getElementById('levelCompleteScreen');
+  ui.levelCompleteRibbon = document.getElementById('levelCompleteRibbon');
+  ui.levelCompleteIntro = document.getElementById('levelCompleteIntro');
+  ui.levelCompleteSkills = document.getElementById('levelCompleteSkills');
+  ui.nextLevelBtn = document.getElementById('nextLevelBtn');
+  ui.replayLevelBtn = document.getElementById('replayLevelBtn');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
   ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
+
+  initUnstableTiles(LEVELS[0]);
 
   resizeCanvas();
   bindEvents();

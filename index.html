@@ -154,14 +154,14 @@
         </div>
       </div>
 
-      <!-- Level 1 Guided Instruction Banner -->
+      <!-- Level Guided Objectives Banner -->
       <div class="level-guide-bar hidden" id="levelGuideBar" aria-live="polite">
-        <div class="guide-badge">LVL 1</div>
-        <div class="guide-steps" id="guideSteps" aria-label="Level 1 step progress">
+        <div class="guide-badge" id="guideBadge">LVL 1</div>
+        <div class="guide-steps" id="guideSteps" aria-label="Level step progress">
           <span class="guide-dot active" data-step="0" title="Movement"></span>
           <span class="guide-dot" data-step="1" title="Pigment Shift"></span>
           <span class="guide-dot" data-step="2" title="Link Nodes"></span>
-          <span class="guide-dot" data-step="3" title="String Division"></span>
+          <span class="guide-dot" data-step="3" title="String Ratios"></span>
         </div>
         <span class="guide-text" id="guideText">Walk with A / D and press Space to jump!</span>
         <span class="guide-check" id="guideCheck">Move &middot; Jump</span>
@@ -182,20 +182,21 @@
         <div class="target-progress" id="targetProgress">0/6</div>
       </div>
 
-      <!-- Level 1 Complete Modal -->
-      <section class="ui-overlay modal-backdrop hidden" id="levelCompleteScreen" aria-label="Level 1 complete" aria-modal="true" role="dialog">
-        <div class="cartoon-card card-compact">
-          <div class="card-ribbon ribbon-gold">LEVEL 1 COMPLETE!</div>
-          <p class="card-intro">Awesome job in the Sunlit Glade! You mastered the basics of the Chameleon Monochord.</p>
-          <ul class="summary-pills" aria-label="Completed skills">
+      <!-- Level Completed Modal -->
+      <section class="ui-overlay modal-backdrop hidden" id="levelCompleteScreen" aria-label="Level complete" aria-modal="true" role="dialog">
+        <div class="cartoon-card card-compact card-wide">
+          <div class="card-ribbon ribbon-gold" id="levelCompleteRibbon">LEVEL 1 COMPLETE!</div>
+          <p class="card-intro" id="levelCompleteIntro">Awesome job in the Sunlit Glade! All objectives and string ratios are locked in.</p>
+          <ul class="summary-pills" id="levelCompleteSkills" aria-label="Completed objectives">
             <li>&#10003; Movement</li>
             <li>&#10003; Pigment Shift</li>
-            <li>&#10003; Node Link</li>
-            <li>&#10003; Ratio 3 : 2</li>
+            <li>&#10003; Node Pair</li>
+            <li>&#10003; Ratios (2/2)</li>
           </ul>
           <div class="card-actions">
-            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="replayLevelBtn">Replay Lvl 1</button>
-            <button type="button" class="cartoon-btn btn-play btn-sm" id="keepExploringBtn">Keep Exploring</button>
+            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="replayLevelBtn">Replay</button>
+            <button type="button" class="cartoon-btn btn-info btn-sm" id="keepExploringBtn">Free Play</button>
+            <button type="button" class="cartoon-btn btn-play btn-sm" id="nextLevelBtn">Next Level &rarr;</button>
           </div>
         </div>
       </section>

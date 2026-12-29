@@ -914,3 +914,7 @@ button.hud-pill:active {
   font-size: clamp(10px, 1.25cqi, 13px);
   color: #114d33;
 }
+
+.card-wide {
+  width: min(56cqi, 520px);
+}
