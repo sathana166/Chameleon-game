@@ -960,7 +960,7 @@ function showLevelCompleteModal() {
   const hasNext = levelState.currentIndex < LEVELS.length - 1;
 
   if (ui.levelCompleteRibbon) {
-    ui.levelCompleteRibbon.textContent = `LEVEL ${lvl.id} COMPLETE!`;
+    ui.levelCompleteRibbon.textContent = hasNext ? `LEVEL ${lvl.id} COMPLETE!` : 'VICTORY! ALL LEVELS COMPLETE!';
   }
   if (ui.levelCompleteIntro) {
     ui.levelCompleteIntro.textContent = lvl.introText;
@@ -976,7 +976,7 @@ function showLevelCompleteModal() {
     ui.nextLevelBtn.style.display = hasNext ? 'inline-flex' : 'none';
   }
   if (ui.replayLevelBtn) {
-    ui.replayLevelBtn.textContent = hasNext ? `Replay Lvl ${lvl.id}` : 'Replay Lvl 2';
+    ui.replayLevelBtn.textContent = `Retry Lvl ${lvl.id}`;
   }
 
   ui.levelCompleteScreen?.classList.remove('hidden');
