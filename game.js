@@ -42,12 +42,43 @@ const AnimState = Object.freeze({
 });
 
 const CHAMELEON_PALETTES = Object.freeze([
-  { name: 'Emerald', body: '#3de085', belly: '#b9ffba', stripe: '#148f60', crest: '#ffe366' },
-  { name: 'Lagoon', body: '#37d8ff', belly: '#c6fbff', stripe: '#107bb3', crest: '#ff8ad4' },
-  { name: 'Orchid', body: '#f063c8', belly: '#ffd1f2', stripe: '#9e2683', crest: '#7cff9f' },
-  { name: 'Sunburst', body: '#ffb830', belly: '#fff0a8', stripe: '#cc5e14', crest: '#5beaff' },
-  { name: 'Lime', body: '#9de83a', belly: '#edffab', stripe: '#41941b', crest: '#ff70a6' },
+  { name: 'Emerald', body: '#3de085', glow: 'rgba(61, 224, 133, ALPHA)', belly: '#b9ffba', stripe: '#148f60', crest: '#ffe366', glyph: 'diamond', freq: 330 },
+  { name: 'Lagoon', body: '#37d8ff', glow: 'rgba(55, 216, 255, ALPHA)', belly: '#c6fbff', stripe: '#107bb3', crest: '#ff8ad4', glyph: 'circle', freq: 392 },
+  { name: 'Orchid', body: '#f063c8', glow: 'rgba(240, 99, 200, ALPHA)', belly: '#ffd1f2', stripe: '#9e2683', crest: '#7cff9f', glyph: 'star', freq: 440 },
+  { name: 'Sunburst', body: '#ffb830', glow: 'rgba(255, 184, 48, ALPHA)', belly: '#fff0a8', stripe: '#cc5e14', crest: '#5beaff', glyph: 'triangle', freq: 523.25 },
 ]);
+
+/**
+ * 8 Pigment Nodes (4 matching pairs) positioned cleanly around the platforms.
+ * Connecting a matching pair activates that pigment's monochord string section.
+ */
+const PIGMENT_NODES = [
+  { id: 'emerald-a', pigment: 0, x: 214, y: 462, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'emerald-b', pigment: 0, x: 666, y: 290, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'lagoon-a', pigment: 1, x: 148, y: 342, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'lagoon-b', pigment: 1, x: 780, y: 218, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'orchid-a', pigment: 2, x: 180, y: 218, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'orchid-b', pigment: 2, x: 812, y: 342, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'sunburst-a', pigment: 3, x: 294, y: 290, connected: false, pulse: 0, cooldown: 0 },
+  { id: 'sunburst-b', pigment: 3, x: 722, y: 462, connected: false, pulse: 0, cooldown: 0 },
+];
+
+/**
+ * Tracks the 4 monochord string sections activated by matching pigment pairs.
+ * Each section spans a quarter of the monochord string.
+ */
+const pigmentState = {
+  selectedNodeId: null,
+  hoveredNodeId: null,
+  sections: [
+    { pigment: 0, start: 0.0, end: 0.25, active: false, flash: 0 },
+    { pigment: 1, start: 0.25, end: 0.5, active: false, flash: 0 },
+    { pigment: 2, start: 0.5, end: 0.75, active: false, flash: 0 },
+    { pigment: 3, start: 0.75, end: 1.0, active: false, flash: 0 },
+  ],
+  allConnected: false,
+  celebrationTimer: 0,
+};
 
 /**
  * Single-screen jungle environment dimensions (20 x 48px ground tiles wide).
@@ -174,13 +205,15 @@ const ui = {
   instructionsScreen: null,
   hudOverlay: null,
   pauseScreen: null,
-  hueSwatch: null,
   hueLabel: null,
   hudState: null,
   ratioValue: null,
   ratioInterval: null,
   hudSoundBtn: null,
+  sectionsBadge: null,
+  sectionsCount: null,
   presetButtons: [],
+  pigmentButtons: [],
 };
 
 const input = {
@@ -494,6 +527,167 @@ function updateFxParticles(dt) {
 }
 
 /* -------------------------------------------------------------------------- */
+/*                       Pigment Nodes & String Sections                      */
+/* -------------------------------------------------------------------------- */
+
+function getNodeById(id) {
+  return PIGMENT_NODES.find((node) => node.id === id) || null;
+}
+
+function getActiveSectionCount() {
+  return pigmentState.sections.filter((s) => s.active).length;
+}
+
+function resetPigmentPuzzle(withBurst = false) {
+  pigmentState.selectedNodeId = null;
+  pigmentState.allConnected = false;
+  pigmentState.celebrationTimer = 0;
+
+  for (const node of PIGMENT_NODES) {
+    node.connected = false;
+    node.pulse = 0;
+    node.cooldown = 0;
+  }
+
+  for (const section of pigmentState.sections) {
+    section.active = false;
+    section.flash = 0;
+  }
+
+  if (withBurst) {
+    spawnColorBurst(GAME_WIDTH / 2, monochord.y, CHAMELEON_PALETTES[game.player.paletteIndex].body, 12);
+    playStringTone(BASE_FREQUENCY_HZ * 1.5, 0.45, 0);
+  }
+  updateHud();
+}
+
+function setPigment(index, withFeedback = true) {
+  const safeIndex = ((index % CHAMELEON_PALETTES.length) + CHAMELEON_PALETTES.length) % CHAMELEON_PALETTES.length;
+  game.player.paletteIndex = safeIndex;
+  game.stringHueShift += 45;
+
+  const pal = CHAMELEON_PALETTES[safeIndex];
+  if (withFeedback) {
+    spawnColorBurst(game.player.x, game.player.y - game.player.h * 0.5, pal.body, 8);
+    // Soft harmonic ping hinting at the shifted pigment
+    monochord.left.glow = Math.max(monochord.left.glow, 0.55);
+    monochord.right.glow = Math.max(monochord.right.glow, 0.55);
+    playStringTone(pal.freq, 0.42, 0);
+  }
+  updateHud();
+}
+
+function connectPigmentPair(nodeA, nodeB) {
+  nodeA.connected = true;
+  nodeB.connected = true;
+  nodeA.pulse = 1;
+  nodeB.pulse = 1;
+  pigmentState.selectedNodeId = null;
+
+  const pigmentIndex = nodeA.pigment;
+  const pal = CHAMELEON_PALETTES[pigmentIndex];
+  const section = pigmentState.sections[pigmentIndex];
+  if (section) {
+    section.active = true;
+    section.flash = 1;
+  }
+
+  // Celebratory bursts on both connected nodes & along the activated string section
+  spawnColorBurst(nodeA.x, nodeA.y, pal.body, 12);
+  spawnColorBurst(nodeB.x, nodeB.y, pal.body, 12);
+
+  const secMidRatio = (section.start + section.end) * 0.5;
+  const secX = monochord.x1 + (monochord.x2 - monochord.x1) * secMidRatio;
+  spawnColorBurst(secX, monochord.y, pal.body, 14);
+
+  // Pluck the vibrating monochord segment containing the newly activated section
+  const bx = getBridgeX();
+  pluckSegment(secX < bx ? 'left' : 'right', 1.0, 0.5, false);
+
+  // Play a bright harmonic interval chime
+  playStringTone(pal.freq, 0.78, -0.25);
+  playStringTone(pal.freq * 1.5, 0.62, 0.25);
+
+  if (getActiveSectionCount() === pigmentState.sections.length) {
+    pigmentState.allConnected = true;
+    pigmentState.celebrationTimer = 2.6;
+    pluckSegment('both', 1.15, 0.5, false);
+    // Joyful sparkling arpeggio across all 4 pigments
+    CHAMELEON_PALETTES.forEach((p, idx) => {
+      window.setTimeout(() => {
+        if (game.state === GameState.PLAYING) {
+          playStringTone(p.freq, 0.65, -0.45 + idx * 0.3);
+        }
+      }, idx * 95);
+    });
+  }
+
+  updateHud();
+}
+
+function interactWithNode(node) {
+  if (!node || node.connected) return;
+
+  const pal = CHAMELEON_PALETTES[node.pigment];
+  node.pulse = 1;
+  node.cooldown = 0.45;
+
+  // Always shift the chameleon & active string pigment to match the touched/clicked node
+  setPigment(node.pigment, false);
+
+  const selected = getNodeById(pigmentState.selectedNodeId);
+
+  if (!selected || selected.connected) {
+    pigmentState.selectedNodeId = node.id;
+    spawnColorBurst(node.x, node.y, pal.body, 8);
+    playStringTone(pal.freq, 0.5, 0);
+    updateHud();
+    return;
+  }
+
+  if (selected.id === node.id) {
+    // Re-selecting the same anchor node keeps it gently pulsed
+    spawnColorBurst(node.x, node.y, pal.body, 5);
+    playStringTone(pal.freq, 0.38, 0);
+    return;
+  }
+
+  if (selected.pigment === node.pigment) {
+    connectPigmentPair(selected, node);
+  } else {
+    // Switch anchor smoothly to the new pigment node
+    pigmentState.selectedNodeId = node.id;
+    spawnColorBurst(node.x, node.y, pal.body, 8);
+    playStringTone(pal.freq, 0.5, 0);
+    updateHud();
+  }
+}
+
+function updatePigmentNodes(dt) {
+  const p = game.player;
+  const pCenterY = p.y - p.h * 0.5;
+
+  for (const node of PIGMENT_NODES) {
+    node.pulse = Math.max(0, node.pulse - dt * 1.8);
+    node.cooldown = Math.max(0, node.cooldown - dt);
+
+    if (game.state === GameState.PLAYING && !node.connected && node.cooldown <= 0) {
+      if (Math.hypot(p.x - node.x, pCenterY - node.y) < 30) {
+        interactWithNode(node);
+      }
+    }
+  }
+
+  for (const section of pigmentState.sections) {
+    section.flash = Math.max(0, section.flash - dt * 1.4);
+  }
+
+  if (pigmentState.celebrationTimer > 0) {
+    pigmentState.celebrationTimer = Math.max(0, pigmentState.celebrationTimer - dt);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /*                                 UI & State                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -510,6 +704,15 @@ function updateMonochordHud() {
     const presetRatio = parseFloat(btn.dataset.ratio || '0.5');
     btn.classList.toggle('active', Math.abs(monochord.bridgeRatio - presetRatio) < 0.015);
   }
+
+  const count = getActiveSectionCount();
+  const countText = `${count}/4`;
+  if (ui.sectionsCount && ui.sectionsCount.textContent !== countText) {
+    ui.sectionsCount.textContent = countText;
+  }
+  if (ui.sectionsBadge) {
+    ui.sectionsBadge.classList.toggle('complete', count === pigmentState.sections.length);
+  }
 }
 
 function updateHud() {
@@ -517,15 +720,14 @@ function updateHud() {
   const nextHueText = palette.name;
   const nextStateText = game.player.animState.toUpperCase();
 
-  if (ui.hueSwatch && ui.hueSwatch.dataset.color !== palette.body) {
-    ui.hueSwatch.style.background = palette.body;
-    ui.hueSwatch.dataset.color = palette.body;
-  }
   if (ui.hueLabel && ui.hueLabel.textContent !== nextHueText) {
     ui.hueLabel.textContent = nextHueText;
   }
   if (ui.hudState && ui.hudState.textContent !== nextStateText) {
     ui.hudState.textContent = nextStateText;
+  }
+  for (const btn of ui.pigmentButtons) {
+    btn.classList.toggle('active', Number(btn.dataset.pigment) === game.player.paletteIndex);
   }
   updateMonochordHud();
 }
@@ -598,11 +800,7 @@ function closeInstructions() {
 }
 
 function cycleChameleonColor() {
-  const p = game.player;
-  p.paletteIndex = (p.paletteIndex + 1) % CHAMELEON_PALETTES.length;
-  game.stringHueShift += 45;
-  spawnColorBurst(p.x, p.y - p.h * 0.5, CHAMELEON_PALETTES[p.paletteIndex].body);
-  updateHud();
+  setPigment((game.player.paletteIndex + 1) % CHAMELEON_PALETTES.length, true);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -615,6 +813,15 @@ function getCanvasPointerPos(event) {
     x: ((event.clientX - rect.left) / rect.width) * GAME_WIDTH,
     y: ((event.clientY - rect.top) / rect.height) * GAME_HEIGHT,
   };
+}
+
+function hitTestPigmentNode(px, py) {
+  for (const node of PIGMENT_NODES) {
+    if (Math.hypot(px - node.x, py - node.y) <= 22) {
+      return node;
+    }
+  }
+  return null;
 }
 
 function hitTestMonochord(px, py) {
@@ -660,6 +867,7 @@ function updateCursorForHover() {
   if (monochord.isDraggingBridge || monochord.hoverTarget === 'bridge') {
     game.canvas.style.cursor = 'ew-resize';
   } else if (
+    pigmentState.hoveredNodeId ||
     monochord.hoverTarget === 'left' ||
     monochord.hoverTarget === 'right' ||
     monochord.hoverTarget === 'tick'
@@ -697,6 +905,16 @@ function bindEvents() {
   document.getElementById('pauseHelpBtn')?.addEventListener('click', () => openInstructions(GameState.PAUSED));
   document.getElementById('pauseMenuBtn')?.addEventListener('click', () => setState(GameState.TITLE));
 
+  document.getElementById('hudResetBtn')?.addEventListener('click', () => {
+    resetPigmentPuzzle(true);
+  });
+
+  for (const btn of ui.pigmentButtons) {
+    btn.addEventListener('click', () => {
+      setPigment(Number(btn.dataset.pigment || 0), true);
+    });
+  }
+
   ui.hudSoundBtn?.addEventListener('click', () => {
     monochord.soundEnabled = !monochord.soundEnabled;
     ui.hudSoundBtn.setAttribute('aria-pressed', String(monochord.soundEnabled));
@@ -713,12 +931,21 @@ function bindEvents() {
     });
   }
 
-  // Interactive monochord pointer events (click to pluck/divide, drag bridge peg)
+  // Interactive pointer events: pigment nodes + monochord strings/bridge/ticks
   game.canvas.addEventListener('pointerdown', (event) => {
     if (game.state !== GameState.PLAYING) return;
     ensureAudioContext();
 
     const pos = getCanvasPointerPos(event);
+
+    // 1. Check pigment nodes first so clicking a color node always feels crisp
+    const clickedNode = hitTestPigmentNode(pos.x, pos.y);
+    if (clickedNode && !clickedNode.connected) {
+      interactWithNode(clickedNode);
+      return;
+    }
+
+    // 2. Monochord bridge, tick beads, and vibrating strings
     const hit = hitTestMonochord(pos.x, pos.y);
 
     if (hit.target === 'bridge') {
@@ -747,6 +974,7 @@ function bindEvents() {
     if (game.state !== GameState.PLAYING) {
       monochord.hoverTarget = null;
       monochord.hoveredTickIndex = -1;
+      pigmentState.hoveredNodeId = null;
       updateCursorForHover();
       return;
     }
@@ -759,6 +987,9 @@ function bindEvents() {
       updateCursorForHover();
       return;
     }
+
+    const hoveredNode = hitTestPigmentNode(pos.x, pos.y);
+    pigmentState.hoveredNodeId = hoveredNode && !hoveredNode.connected ? hoveredNode.id : null;
 
     const hit = hitTestMonochord(pos.x, pos.y);
     monochord.hoverTarget = hit.target;
@@ -820,6 +1051,16 @@ function bindEvents() {
       input.jumpHeld = true;
     } else if ((code === 'KeyC' || code === 'KeyE') && !event.repeat) {
       cycleChameleonColor();
+    } else if (code === 'Digit1' && !event.repeat) {
+      setPigment(0, true);
+    } else if (code === 'Digit2' && !event.repeat) {
+      setPigment(1, true);
+    } else if (code === 'Digit3' && !event.repeat) {
+      setPigment(2, true);
+    } else if (code === 'Digit4' && !event.repeat) {
+      setPigment(3, true);
+    } else if (code === 'KeyR' && !event.repeat) {
+      resetPigmentPuzzle(true);
     }
   });
 
@@ -1064,6 +1305,7 @@ function update(dt) {
   updateFxParticles(dt);
   updateVines(dt);
   updateMonochord(dt);
+  updatePigmentNodes(dt);
 
   game.player.blinkTimer -= dt;
   if (game.player.blinkTimer < -0.14) {
@@ -1531,6 +1773,173 @@ function drawVines(ctx, t) {
   }
 }
 
+function drawPigmentGlyph(ctx, x, y, radius, glyph, color) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = OUTLINE_COLOR;
+  ctx.lineWidth = 1.6;
+
+  if (glyph === 'diamond') {
+    ctx.beginPath();
+    ctx.moveTo(0, -radius);
+    ctx.lineTo(radius * 0.85, 0);
+    ctx.lineTo(0, radius);
+    ctx.lineTo(-radius * 0.85, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (glyph === 'circle') {
+    ctx.beginPath();
+    ctx.arc(0, 0.5, radius * 0.72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (glyph === 'star') {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * Math.PI * 2 - Math.PI / 2;
+      const r = i % 2 === 0 ? radius : radius * 0.45;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.moveTo(0, -radius * 0.95);
+    ctx.lineTo(radius * 0.92, radius * 0.72);
+    ctx.lineTo(-radius * 0.92, radius * 0.72);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawPigmentNodesAndLinks(ctx, t) {
+  if (game.state === GameState.TITLE || game.state === GameState.INSTRUCTIONS) {
+    return;
+  }
+
+  // 1. Draw glowing arcs between connected matching pigment pairs
+  for (let pIdx = 0; pIdx < CHAMELEON_PALETTES.length; pIdx += 1) {
+    const pair = PIGMENT_NODES.filter((n) => n.pigment === pIdx);
+    if (pair.length !== 2 || !pair[0].connected || !pair[1].connected) continue;
+
+    const pal = CHAMELEON_PALETTES[pIdx];
+    const [a, b] = pair;
+    const midX = (a.x + b.x) / 2;
+    const midY = Math.min(a.y, b.y) - 42;
+    const shimmer = 0.55 + Math.sin(t * 4 + pIdx) * 0.25;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.quadraticCurveTo(midX, midY, b.x, b.y);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = pal.glow.replace('ALPHA', (0.28 * shimmer).toFixed(3));
+    ctx.stroke();
+
+    ctx.setLineDash([8, 8]);
+    ctx.lineDashOffset = -t * 24;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = pal.body;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 2. Active tether beam trailing from the selected anchor node to the chameleon
+  const selected = getNodeById(pigmentState.selectedNodeId);
+  if (selected && !selected.connected) {
+    const pal = CHAMELEON_PALETTES[selected.pigment];
+    const px = game.player.x;
+    const py = game.player.y - game.player.h * 0.55;
+    const midX = (selected.x + px) / 2;
+    const midY = (selected.y + py) / 2 - 28;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(selected.x, selected.y);
+    ctx.quadraticCurveTo(midX, midY, px, py);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = pal.glow.replace('ALPHA', '0.32');
+    ctx.stroke();
+
+    ctx.setLineDash([6, 7]);
+    ctx.lineDashOffset = -t * 36;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#fffef0';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. Draw each individual jewel-like pigment node
+  for (let i = 0; i < PIGMENT_NODES.length; i += 1) {
+    const node = PIGMENT_NODES[i];
+    const pal = CHAMELEON_PALETTES[node.pigment];
+    const bob = Math.sin(t * 2.8 + i * 0.9) * 3;
+    const ny = node.y + bob;
+    const isSelected = pigmentState.selectedNodeId === node.id;
+    const isHovered = pigmentState.hoveredNodeId === node.id;
+    const isPartnerHint = Boolean(selected && !node.connected && selected.id !== node.id && selected.pigment === node.pigment);
+    const radius = isSelected ? 15.5 : isHovered || isPartnerHint ? 14.5 : 13;
+
+    ctx.save();
+
+    // Pulsing outer ring for selected anchor or matching target partner
+    if (isSelected || isPartnerHint || node.pulse > 0.05 || node.connected) {
+      const auraR = radius + 6 + Math.sin(t * 5.2 + i) * 2.5 + node.pulse * 8;
+      const alpha = node.connected ? 0.25 : isPartnerHint ? 0.45 : 0.36;
+      ctx.beginPath();
+      ctx.arc(node.x, ny, auraR, 0, Math.PI * 2);
+      ctx.fillStyle = pal.glow.replace('ALPHA', alpha.toFixed(3));
+      ctx.fill();
+    }
+
+    // Outer dashed ring highlighting the matching twin!
+    if (isPartnerHint) {
+      ctx.beginPath();
+      ctx.arc(node.x, ny, radius + 5, 0, Math.PI * 2);
+      ctx.setLineDash([4, 4]);
+      ctx.lineDashOffset = -t * 20;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#fffef0';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Outer cartoon ink shell
+    ctx.beginPath();
+    ctx.arc(node.x, ny, radius, 0, Math.PI * 2);
+    ctx.fillStyle = node.connected ? '#fffef0' : pal.body;
+    ctx.fill();
+    ctx.lineWidth = isSelected ? 3.5 : 2.8;
+    ctx.strokeStyle = OUTLINE_COLOR;
+    ctx.stroke();
+
+    // Glossy inner rim
+    ctx.beginPath();
+    ctx.arc(node.x, ny, radius - 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = pal.body;
+    ctx.fill();
+
+    // Soft top highlight bubble
+    ctx.beginPath();
+    ctx.arc(node.x - 4, ny - 4.5, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fill();
+
+    // Distinct shape glyph for crisp accessibility
+    drawPigmentGlyph(ctx, node.x, ny + 0.5, 5.2, pal.glyph, node.connected ? '#fffef2' : '#fff8de');
+
+    ctx.restore();
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /*                  Interactive Monochord Rendering & Labels                  */
 /* -------------------------------------------------------------------------- */
@@ -1614,14 +2023,37 @@ function drawMonochord(ctx) {
   const bx = getBridgeX();
   const metrics = computeMonochordMetrics(monochord.bridgeRatio);
   const showInteractiveUi = game.state === GameState.PLAYING || game.state === GameState.PAUSED;
+  const activePigment = CHAMELEON_PALETTES[game.player.paletteIndex];
 
   ctx.save();
 
-  // Division measurement ruler rail below the vibrating string
+  // 4-section pigment activation bar just beneath the string
   if (showInteractiveUi) {
-    const railY = y + 20;
-    ctx.strokeStyle = 'rgba(17, 43, 47, 0.38)';
-    ctx.lineWidth = 3.5;
+    const barY = y + 11;
+    const barH = 5.5;
+    for (let s = 0; s < pigmentState.sections.length; s += 1) {
+      const sec = pigmentState.sections[s];
+      const pal = CHAMELEON_PALETTES[sec.pigment];
+      const sx = x1 + totalLen * sec.start + 1.5;
+      const sw = totalLen * (sec.end - sec.start) - 3;
+
+      drawRoundedRect(ctx, sx, barY, sw, barH, 3);
+      ctx.fillStyle = sec.active ? pal.body : 'rgba(17, 43, 47, 0.28)';
+      ctx.fill();
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = OUTLINE_COLOR;
+      ctx.stroke();
+
+      if (sec.active && sec.flash > 0.05) {
+        ctx.fillStyle = pal.glow.replace('ALPHA', (sec.flash * 0.65).toFixed(3));
+        drawRoundedRect(ctx, sx - 2, barY - 2, sw + 4, barH + 4, 4);
+        ctx.fill();
+      }
+    }
+
+    const railY = y + 25;
+    ctx.strokeStyle = 'rgba(17, 43, 47, 0.35)';
+    ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x1, railY);
@@ -1636,19 +2068,18 @@ function drawMonochord(ctx) {
       const isHover = monochord.hoverTarget === 'tick' && monochord.hoveredTickIndex === i;
 
       ctx.beginPath();
-      ctx.arc(tx, railY, isActive ? 5.8 : isHover ? 5.2 : 3.8, 0, Math.PI * 2);
+      ctx.arc(tx, railY, isActive ? 5.6 : isHover ? 5 : 3.6, 0, Math.PI * 2);
       ctx.fillStyle = isActive ? '#ffe366' : isHover ? '#ffffff' : 'rgba(255, 250, 224, 0.85)';
       ctx.fill();
       ctx.lineWidth = 1.8;
       ctx.strokeStyle = OUTLINE_COLOR;
       ctx.stroke();
 
-      // Tiny ratio label on major ticks or when hovered
       if (isActive || isHover || tick.label === '1/4' || tick.label === '1/3' || tick.label === '1/2' || tick.label === '2/3' || tick.label === '3/4') {
         ctx.font = isActive || isHover ? '700 10px "Fredoka", system-ui, sans-serif' : '700 9px "Nunito", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
-        ctx.fillStyle = isActive || isHover ? '#ffe97a' : 'rgba(17, 43, 47, 0.78)';
+        ctx.fillStyle = isActive || isHover ? '#ffe97a' : 'rgba(17, 43, 47, 0.8)';
         if (isActive || isHover) {
           ctx.lineWidth = 2.8;
           ctx.strokeStyle = OUTLINE_COLOR;
@@ -1659,6 +2090,14 @@ function drawMonochord(ctx) {
     }
   }
 
+  // Left & Right string colors respond directly to the shifted pigment!
+  const leftSec = pigmentState.sections[Math.min(3, Math.floor((monochord.bridgeRatio * 0.5) * 4))];
+  const rightSec = pigmentState.sections[Math.min(3, Math.floor((monochord.bridgeRatio + (1 - monochord.bridgeRatio) * 0.5) * 4))];
+  const leftColor = pigmentState.allConnected ? '#6cf7a2' : leftSec.active ? CHAMELEON_PALETTES[leftSec.pigment].body : activePigment.body;
+  const leftGlow = pigmentState.allConnected ? 'rgba(108, 247, 162, ALPHA)' : leftSec.active ? CHAMELEON_PALETTES[leftSec.pigment].glow : activePigment.glow;
+  const rightColor = pigmentState.allConnected ? '#ff88d4' : rightSec.active ? CHAMELEON_PALETTES[rightSec.pigment].body : activePigment.body;
+  const rightGlow = pigmentState.allConnected ? 'rgba(255, 136, 212, ALPHA)' : rightSec.active ? CHAMELEON_PALETTES[rightSec.pigment].glow : activePigment.glow;
+
   // Left & Right independently vibrating string segments
   drawVibratingSegment(
     ctx,
@@ -1666,8 +2105,8 @@ function drawMonochord(ctx) {
     bx,
     y,
     monochord.left,
-    '#57ecff',
-    'rgba(87, 236, 255, ALPHA)',
+    leftColor,
+    leftGlow,
     showInteractiveUi && monochord.hoverTarget === 'left'
   );
 
@@ -1677,8 +2116,8 @@ function drawMonochord(ctx) {
     x2,
     y,
     monochord.right,
-    '#ff77c6',
-    'rgba(255, 119, 198, ALPHA)',
+    rightColor,
+    rightGlow,
     showInteractiveUi && monochord.hoverTarget === 'right'
   );
 
@@ -1703,17 +2142,15 @@ function drawMonochord(ctx) {
   ctx.save();
   ctx.translate(bx, y);
 
-  // Subtle vertical pointer line connecting bridge to tick rail
   if (showInteractiveUi) {
     ctx.beginPath();
     ctx.moveTo(0, 10);
-    ctx.lineTo(0, 20);
+    ctx.lineTo(0, 25);
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = OUTLINE_COLOR;
     ctx.stroke();
   }
 
-  // Outer diamond glow
   if (isBridgeActive) {
     ctx.beginPath();
     ctx.arc(0, 0, 18, 0, Math.PI * 2);
@@ -1721,7 +2158,6 @@ function drawMonochord(ctx) {
     ctx.fill();
   }
 
-  // Chunky cartoon diamond peg
   const pegR = isBridgeActive ? 13 : 11.5;
   ctx.beginPath();
   ctx.moveTo(0, -pegR);
@@ -1739,7 +2175,6 @@ function drawMonochord(ctx) {
   ctx.strokeStyle = OUTLINE_COLOR;
   ctx.stroke();
 
-  // Tiny drag-hint arrows on the peg when playing
   if (showInteractiveUi) {
     ctx.fillStyle = OUTLINE_COLOR;
     ctx.beginPath();
@@ -1764,8 +2199,18 @@ function drawMonochord(ctx) {
     const leftText = `${metrics.leftFraction} · ${Math.round(metrics.freqLeft)} Hz`;
     const rightText = `${metrics.rightFraction} · ${Math.round(metrics.freqRight)} Hz`;
 
-    drawSegmentBadge(ctx, leftMid, y - 24, leftText, 'rgba(210, 251, 255, 0.94)');
-    drawSegmentBadge(ctx, rightMid, y - 24, rightText, 'rgba(255, 224, 243, 0.94)');
+    drawSegmentBadge(ctx, leftMid, y - 24, leftText, 'rgba(255, 252, 236, 0.94)');
+    drawSegmentBadge(ctx, rightMid, y - 24, rightText, 'rgba(255, 252, 236, 0.94)');
+  }
+
+  // Celebratory banner when all 4 pigment sections are activated
+  if (showInteractiveUi && pigmentState.allConnected) {
+    const pulse = 0.95 + Math.sin(game.time * 5) * 0.05;
+    ctx.save();
+    ctx.translate(GAME_WIDTH / 2, y - 62);
+    ctx.scale(pulse, pulse);
+    drawSegmentBadge(ctx, 0, 0, 'ALL 4 SECTIONS HARMONIZED!', '#ffe97a');
+    ctx.restore();
   }
 
   ctx.restore();
@@ -2255,6 +2700,7 @@ function render() {
   }
 
   drawMonochord(ctx);
+  drawPigmentNodesAndLinks(ctx, time);
   drawFxParticles(ctx);
   drawChameleon(ctx, game.player, time);
   drawPollenAndButterflies(ctx, time);
@@ -2294,13 +2740,15 @@ function init() {
   ui.instructionsScreen = document.getElementById('instructionsScreen');
   ui.hudOverlay = document.getElementById('hudOverlay');
   ui.pauseScreen = document.getElementById('pauseScreen');
-  ui.hueSwatch = document.getElementById('hueSwatch');
   ui.hueLabel = document.getElementById('hueLabel');
   ui.hudState = document.getElementById('hudState');
   ui.ratioValue = document.getElementById('ratioValue');
   ui.ratioInterval = document.getElementById('ratioInterval');
   ui.hudSoundBtn = document.getElementById('hudSoundBtn');
+  ui.sectionsBadge = document.getElementById('sectionsBadge');
+  ui.sectionsCount = document.getElementById('sectionsCount');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
+  ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
 
   resizeCanvas();
   bindEvents();
