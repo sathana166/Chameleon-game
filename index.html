@@ -154,6 +154,20 @@
         </div>
       </div>
 
+      <!-- Level 1 Guided Instruction Banner -->
+      <div class="level-guide-bar hidden" id="levelGuideBar" aria-live="polite">
+        <div class="guide-badge">LVL 1</div>
+        <div class="guide-steps" id="guideSteps" aria-label="Level 1 step progress">
+          <span class="guide-dot active" data-step="0" title="Movement"></span>
+          <span class="guide-dot" data-step="1" title="Pigment Shift"></span>
+          <span class="guide-dot" data-step="2" title="Link Nodes"></span>
+          <span class="guide-dot" data-step="3" title="String Division"></span>
+        </div>
+        <span class="guide-text" id="guideText">Walk with A / D and press Space to jump!</span>
+        <span class="guide-check" id="guideCheck">Move &middot; Jump</span>
+        <button type="button" class="guide-skip" id="skipGuideBtn" title="Skip tutorial guide">Skip</button>
+      </div>
+
       <!-- Target Ratio Challenge Bar (centered in open sunlit clearing) -->
       <div class="target-ratio-bar hidden" id="targetRatioBar" aria-live="polite">
         <div class="target-group">
@@ -167,6 +181,24 @@
         <div class="target-hint" id="targetHint">Move Right &rarr;</div>
         <div class="target-progress" id="targetProgress">0/6</div>
       </div>
+
+      <!-- Level 1 Complete Modal -->
+      <section class="ui-overlay modal-backdrop hidden" id="levelCompleteScreen" aria-label="Level 1 complete" aria-modal="true" role="dialog">
+        <div class="cartoon-card card-compact">
+          <div class="card-ribbon ribbon-gold">LEVEL 1 COMPLETE!</div>
+          <p class="card-intro">Awesome job in the Sunlit Glade! You mastered the basics of the Chameleon Monochord.</p>
+          <ul class="summary-pills" aria-label="Completed skills">
+            <li>&#10003; Movement</li>
+            <li>&#10003; Pigment Shift</li>
+            <li>&#10003; Node Link</li>
+            <li>&#10003; Ratio 3 : 2</li>
+          </ul>
+          <div class="card-actions">
+            <button type="button" class="cartoon-btn btn-secondary btn-sm" id="replayLevelBtn">Replay Lvl 1</button>
+            <button type="button" class="cartoon-btn btn-play btn-sm" id="keepExploringBtn">Keep Exploring</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Pause Overlay -->
       <section class="ui-overlay modal-backdrop hidden" id="pauseScreen" aria-label="Pause menu" aria-modal="true" role="dialog">

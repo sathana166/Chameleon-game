@@ -242,6 +242,25 @@ const tongueZap = {
 const NODE_INTERACT_RADIUS = 88;
 const NODE_TOUCH_RADIUS = 34;
 
+const level1 = {
+  active: true,
+  completed: false,
+  step: 0, // 0: Movement, 1: Pigment, 2: Link Node Pair, 3: String Division 3:2
+  distanceWalked: 0,
+  didJump: false,
+  didShiftPigment: false,
+  didLinkPair: false,
+  didLockRatio: false,
+  completeDelayTimer: 0,
+};
+
+const LEVEL1_STEPS = Object.freeze([
+  { text: 'Walk with A / D (or ← / →) and press Space to jump!' },
+  { text: 'Shift pigment! Press C (or 1–4) to change string color!' },
+  { text: 'Link a matching pair! Touch or press F on 2 Emerald nodes!' },
+  { text: 'Walk the center island (or use [ / ]) to lock ratio 3 : 2!' },
+]);
+
 const ui = {
   titleScreen: null,
   instructionsScreen: null,
@@ -249,6 +268,7 @@ const ui = {
   pauseScreen: null,
   hueLabel: null,
   hudState: null,
+  pigmentBar: null,
   ratioValue: null,
   ratioInterval: null,
   hudSoundBtn: null,
@@ -260,6 +280,11 @@ const ui = {
   targetMeterFill: null,
   targetHint: null,
   targetProgress: null,
+  levelGuideBar: null,
+  guideText: null,
+  guideCheck: null,
+  guideDots: [],
+  levelCompleteScreen: null,
   presetButtons: [],
   pigmentButtons: [],
 };
@@ -406,6 +431,133 @@ function evaluateTargetRatio(ratio, target) {
   };
 }
 
+function resetLevel1Guide(activate = true) {
+  level1.active = activate;
+  level1.completed = false;
+  level1.step = 0;
+  level1.distanceWalked = 0;
+  level1.didJump = false;
+  level1.didShiftPigment = false;
+  level1.didLinkPair = false;
+  level1.didLockRatio = false;
+  level1.completeDelayTimer = 0;
+  ui.levelCompleteScreen?.classList.add('hidden');
+  updateLevel1Hud();
+}
+
+function skipLevel1Guide() {
+  level1.active = false;
+  level1.completed = true;
+  level1.completeDelayTimer = 0;
+  ui.levelCompleteScreen?.classList.add('hidden');
+  updateLevel1Hud();
+}
+
+function playStepCompleteSound() {
+  playStringTone(523.25, 0.55, -0.15);
+  window.setTimeout(() => {
+    playStringTone(659.25, 0.6, 0.15);
+  }, 75);
+}
+
+function playLevelCompleteFanfare() {
+  const notes = [392, 493.88, 587.33, 783.99];
+  notes.forEach((freq, idx) => {
+    window.setTimeout(() => {
+      playStringTone(freq, 0.72, -0.45 + idx * 0.3);
+    }, idx * 105);
+  });
+}
+
+function updateLevel1Hud() {
+  const showGuide = game.state === GameState.PLAYING && level1.active && !level1.completed;
+  const showTarget =
+    game.state === GameState.PLAYING && (!level1.active || level1.step >= 3);
+
+  ui.levelGuideBar?.classList.toggle('hidden', !showGuide);
+  ui.levelGuideBar?.classList.toggle('below-target', showGuide && showTarget);
+  ui.targetRatioBar?.classList.toggle('hidden', !showTarget);
+  ui.pigmentBar?.classList.toggle('guide-pulse', showGuide && level1.step === 1);
+
+  if (!showGuide) return;
+
+  const stepDef = LEVEL1_STEPS[level1.step] || LEVEL1_STEPS[0];
+  if (ui.guideText && ui.guideText.textContent !== stepDef.text) {
+    ui.guideText.textContent = stepDef.text;
+  }
+
+  let checkLabel = '';
+  if (level1.step === 0) {
+    const moved = level1.distanceWalked >= 70;
+    checkLabel = `Move ${moved ? '✓' : '○'} · Jump ${level1.didJump ? '✓' : '○'}`;
+  } else if (level1.step === 1) {
+    checkLabel = `Shift ${level1.didShiftPigment ? '✓' : '○'}`;
+  } else if (level1.step === 2) {
+    checkLabel = `Pair ${level1.didLinkPair ? '✓' : '○'}`;
+  } else {
+    checkLabel = `3:2 ${level1.didLockRatio ? '✓' : '○'}`;
+  }
+  if (ui.guideCheck && ui.guideCheck.textContent !== checkLabel) {
+    ui.guideCheck.textContent = checkLabel;
+  }
+
+  for (const dot of ui.guideDots) {
+    const idx = Number(dot.dataset.step);
+    dot.classList.toggle('done', idx < level1.step);
+    dot.classList.toggle('active', idx === level1.step);
+  }
+}
+
+function advanceLevel1Step(completedLabel) {
+  const p = game.player;
+  spawnColorBurst(p.x, p.y - p.h - 10, '#ffe366', 12);
+  spawnFloatingText(p.x, p.y - p.h - 24, completedLabel, '#ffe366');
+  playStepCompleteSound();
+  level1.step += 1;
+
+  if (level1.step >= LEVEL1_STEPS.length) {
+    level1.step = LEVEL1_STEPS.length;
+    level1.completeDelayTimer = 0.85;
+  }
+  updateLevel1Hud();
+}
+
+function updateLevel1(dt) {
+  if (game.state !== GameState.PLAYING || !level1.active || level1.completed) {
+    return;
+  }
+
+  if (level1.completeDelayTimer > 0) {
+    level1.completeDelayTimer -= dt;
+    if (level1.completeDelayTimer <= 0) {
+      level1.completed = true;
+      level1.active = false;
+      clearInput();
+      updateLevel1Hud();
+      ui.levelCompleteScreen?.classList.remove('hidden');
+      playLevelCompleteFanfare();
+    }
+    return;
+  }
+
+  if (level1.step === 0) {
+    if (Math.abs(game.player.vx) > 20) {
+      level1.distanceWalked += Math.abs(game.player.vx) * dt;
+    }
+    if (level1.distanceWalked >= 70 && level1.didJump) {
+      advanceLevel1Step('MOVEMENT ✓');
+    } else {
+      updateLevel1Hud();
+    }
+  } else if (level1.step === 1 && level1.didShiftPigment) {
+    advanceLevel1Step('PIGMENT SHIFT ✓');
+  } else if (level1.step === 2 && level1.didLinkPair) {
+    advanceLevel1Step('NODE LINKED ✓');
+  } else if (level1.step === 3 && level1.didLockRatio) {
+    advanceLevel1Step('RATIO 3 : 2 ✓');
+  }
+}
+
 function updateRatioChallengeHud() {
   if (!ui.targetRatioBar) return;
 
@@ -538,6 +690,10 @@ function updateRatioChallenge(dt) {
       spawnColorBurst(bx, monochord.y, '#ffe366', 18);
       spawnColorBurst(bx, monochord.y, '#3de085', 10);
       pluckSegment('both', 1.15, 0.5, true);
+
+      if (level1.active && level1.step === 3 && target.label === '3 : 2') {
+        level1.didLockRatio = true;
+      }
     }
   } else {
     ratioChallenge.holdTimer = Math.max(0, ratioChallenge.holdTimer - dt * 2.2);
@@ -903,6 +1059,9 @@ function setPigment(index, withFeedback = true) {
     monochord.left.glow = Math.max(monochord.left.glow, 0.55);
     monochord.right.glow = Math.max(monochord.right.glow, 0.55);
     playStringTone(pal.freq, 0.42, 0);
+    if (game.state === GameState.PLAYING && level1.active && level1.step === 1) {
+      level1.didShiftPigment = true;
+    }
   }
   updateHud();
 }
@@ -965,6 +1124,10 @@ function connectPigmentPair(nodeA, nodeB) {
   game.player.scaleX = 1.2;
   game.player.scaleY = 0.84;
 
+  if (level1.active && level1.step === 2) {
+    level1.didLinkPair = true;
+  }
+
   if (getActiveSectionCount() === pigmentState.sections.length) {
     pigmentState.allConnected = true;
     pigmentState.celebrationTimer = 2.6;
@@ -994,6 +1157,9 @@ function interactWithNode(node, viaChameleon = true) {
 
   // Shift chameleon & active string pigment to match the activated node
   setPigment(node.pigment, false);
+  if (game.state === GameState.PLAYING && level1.active && level1.step === 1) {
+    level1.didShiftPigment = true;
+  }
 
   const selected = getNodeById(pigmentState.selectedNodeId);
   const pan = Math.max(-0.7, Math.min(0.7, (node.x - GAME_WIDTH / 2) / (GAME_WIDTH / 2)));
@@ -1115,12 +1281,12 @@ function setState(nextState) {
     'hidden',
     nextState !== GameState.PLAYING && nextState !== GameState.PAUSED
   );
-  ui.targetRatioBar?.classList.toggle('hidden', nextState !== GameState.PLAYING);
   ui.pauseScreen?.classList.toggle('hidden', nextState !== GameState.PAUSED);
 
   if (nextState === GameState.TITLE) {
     resetPlayerToPerch();
     clearInput();
+    ui.levelCompleteScreen?.classList.add('hidden');
   } else if (nextState === GameState.PAUSED || nextState === GameState.INSTRUCTIONS) {
     clearInput();
   }
@@ -1129,6 +1295,7 @@ function setState(nextState) {
     updateHud();
     updateRatioChallengeHud();
   }
+  updateLevel1Hud();
 }
 
 function resetPlayerToPerch(withBurst = false) {
@@ -1154,6 +1321,10 @@ function resetPlayerToPerch(withBurst = false) {
 
 function startGame() {
   resetPlayerToPerch(true);
+  resetPigmentPuzzle(false);
+  resetRatioChallenge();
+  resetLevel1Guide(true);
+  monochord.bridgeRatio = 0.5;
   setState(GameState.PLAYING);
   pluckSegment('both', 0.72, 0.5, true);
 }
@@ -1276,6 +1447,17 @@ function bindEvents() {
   document.getElementById('hudResetBtn')?.addEventListener('click', () => {
     resetPigmentPuzzle(true);
     resetRatioChallenge();
+  });
+
+  document.getElementById('skipGuideBtn')?.addEventListener('click', skipLevel1Guide);
+
+  document.getElementById('replayLevelBtn')?.addEventListener('click', startGame);
+
+  document.getElementById('keepExploringBtn')?.addEventListener('click', () => {
+    ui.levelCompleteScreen?.classList.add('hidden');
+    level1.active = false;
+    level1.completed = true;
+    updateLevel1Hud();
   });
 
   for (const btn of ui.pigmentButtons) {
@@ -1562,6 +1744,9 @@ function executeJump(p) {
   p.scaleX = 0.82;
   p.scaleY = 1.22;
   spawnDustBurst(p.x, p.y, 7, '#f2fff5', 110, 45);
+  if (level1.active && level1.step === 0) {
+    level1.didJump = true;
+  }
 }
 
 function updatePlayer(dt) {
@@ -1691,6 +1876,7 @@ function update(dt) {
   updateMonochord(dt);
   updatePigmentNodes(dt);
   updateRatioChallenge(dt);
+  updateLevel1(dt);
 
   game.player.blinkTimer -= dt;
   if (game.player.blinkTimer < -0.14) {
@@ -3258,6 +3444,50 @@ function drawForegroundFoliage(ctx, t) {
   drawLeaf(ctx, 974, 488, 86, 20, Math.PI + 0.92 - sway, '#2bc47a', '#9affb0');
 }
 
+function drawLevel1Hints(ctx, t) {
+  if (game.state !== GameState.PLAYING || !level1.active || level1.completed) {
+    return;
+  }
+
+  const p = game.player;
+  const bob = Math.sin(t * 4.5) * 3;
+
+  // Step 0: Friendly floating movement cues right beside the chameleon
+  if (level1.step === 0) {
+    ctx.save();
+    if (level1.distanceWalked < 70) {
+      drawSegmentBadge(ctx, p.x - 52 - bob * 0.5, p.y - 18, '← A', 'rgba(255, 248, 200, 0.92)');
+      drawSegmentBadge(ctx, p.x + 52 + bob * 0.5, p.y - 18, 'D →', 'rgba(255, 248, 200, 0.92)');
+    }
+    if (!level1.didJump) {
+      drawSegmentBadge(ctx, p.x, p.y - 54 + bob, '↑ SPACE', '#ffe97a');
+    }
+    ctx.restore();
+  }
+
+  // Step 2: Bouncing pointer chevron above unlinked Emerald nodes (easiest first pair!)
+  if (level1.step === 2) {
+    for (const node of PIGMENT_NODES) {
+      if (node.pigment !== 0 || node.connected) continue;
+      if (pigmentState.selectedNodeId === node.id) continue;
+
+      const ny = node.y - 26 + bob;
+      ctx.save();
+      ctx.fillStyle = '#ffe366';
+      ctx.strokeStyle = OUTLINE_COLOR;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(node.x, ny + 8);
+      ctx.lineTo(node.x - 7, ny - 2);
+      ctx.lineTo(node.x + 7, ny - 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /*                             Render & Main Loop                             */
 /* -------------------------------------------------------------------------- */
@@ -3279,6 +3509,7 @@ function render() {
   drawPigmentNodesAndLinks(ctx, time);
   drawFxParticles(ctx);
   drawChameleon(ctx, game.player, time);
+  drawLevel1Hints(ctx, time);
   drawPollenAndButterflies(ctx, time);
   drawForegroundFoliage(ctx, time);
 }
@@ -3318,6 +3549,7 @@ function init() {
   ui.pauseScreen = document.getElementById('pauseScreen');
   ui.hueLabel = document.getElementById('hueLabel');
   ui.hudState = document.getElementById('hudState');
+  ui.pigmentBar = document.getElementById('pigmentBar');
   ui.ratioValue = document.getElementById('ratioValue');
   ui.ratioInterval = document.getElementById('ratioInterval');
   ui.hudSoundBtn = document.getElementById('hudSoundBtn');
@@ -3329,6 +3561,11 @@ function init() {
   ui.targetMeterFill = document.getElementById('targetMeterFill');
   ui.targetHint = document.getElementById('targetHint');
   ui.targetProgress = document.getElementById('targetProgress');
+  ui.levelGuideBar = document.getElementById('levelGuideBar');
+  ui.guideText = document.getElementById('guideText');
+  ui.guideCheck = document.getElementById('guideCheck');
+  ui.guideDots = Array.from(document.querySelectorAll('.guide-dot'));
+  ui.levelCompleteScreen = document.getElementById('levelCompleteScreen');
   ui.presetButtons = Array.from(document.querySelectorAll('.preset-btn'));
   ui.pigmentButtons = Array.from(document.querySelectorAll('.pigment-dot'));
 

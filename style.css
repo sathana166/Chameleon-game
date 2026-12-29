@@ -779,3 +779,138 @@ button.hud-pill:active {
   font-weight: 700;
   color: #8c4a00;
 }
+
+/* Level 1 Guided Beginner Banner */
+.level-guide-bar {
+  position: absolute;
+  top: 6.2cqi;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.85cqi;
+  max-width: 88cqi;
+  padding: 0.48cqi 0.75cqi 0.48cqi 0.65cqi;
+  background: rgba(255, 252, 236, 0.96);
+  border: 0.24cqi solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 0.3cqi 0 var(--ink), 0 0.7cqi 1.4cqi rgba(6, 28, 32, 0.26);
+  pointer-events: auto;
+  z-index: 5;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.level-guide-bar.below-target {
+  top: 10.6cqi;
+}
+
+.guide-badge {
+  padding: 0.22cqi 0.68cqi;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(8px, 1.02cqi, 10px);
+  letter-spacing: 0.08em;
+  color: #fffef0;
+  background: linear-gradient(180deg, #ff70b8 0%, #d93f93 100%);
+  border: 0.16cqi solid var(--ink);
+  white-space: nowrap;
+}
+
+.guide-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38cqi;
+}
+
+.guide-dot {
+  width: 0.92cqi;
+  height: 0.92cqi;
+  border-radius: 50%;
+  border: 0.16cqi solid var(--ink);
+  background: rgba(17, 43, 47, 0.16);
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.guide-dot.active {
+  background: #ffe366;
+  transform: scale(1.22);
+}
+
+.guide-dot.done {
+  background: #3de085;
+}
+
+.guide-text {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(10px, 1.28cqi, 13px);
+  color: var(--ink-deep);
+  white-space: nowrap;
+}
+
+.guide-check {
+  padding: 0.18cqi 0.62cqi;
+  border-radius: 999px;
+  background: #e3f7ee;
+  border: 0.15cqi solid rgba(17, 43, 47, 0.3);
+  font-family: var(--font-display);
+  font-size: clamp(8px, 1.02cqi, 10px);
+  font-weight: 700;
+  color: #165e46;
+  white-space: nowrap;
+}
+
+.guide-skip {
+  appearance: none;
+  padding: 0.2cqi 0.62cqi;
+  border-radius: 999px;
+  border: 0.16cqi solid rgba(17, 43, 47, 0.32);
+  background: #fff2bd;
+  color: #6b4300;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(8px, 1cqi, 10px);
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.12s ease;
+}
+
+.guide-skip:hover {
+  background: #ffe57f;
+  transform: translateY(-0.1cqi);
+}
+
+/* Pulse highlight on the top-left pigment bar during Level 1 Step 2 */
+.hud-pigments.guide-pulse {
+  animation: pigmentBarPulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes pigmentBarPulse {
+  from {
+    box-shadow: 0 0.28cqi 0 var(--ink), 0 0 0 0 rgba(255, 227, 102, 0.8);
+  }
+  to {
+    box-shadow: 0 0.28cqi 0 var(--ink), 0 0 0 0.45cqi rgba(255, 227, 102, 0.9);
+  }
+}
+
+/* Summary Skill Pills on Level 1 Complete Card */
+.summary-pills {
+  list-style: none;
+  margin: 0.4cqi 0 0.8cqi;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.8cqi;
+}
+
+.summary-pills li {
+  padding: 0.6cqi 0.9cqi;
+  border-radius: 999px;
+  background: #d8ffea;
+  border: 0.2cqi solid var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(10px, 1.25cqi, 13px);
+  color: #114d33;
+}
