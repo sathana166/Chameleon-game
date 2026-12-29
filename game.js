@@ -2023,7 +2023,7 @@ function startLevel(index = 0) {
 }
 
 function startGame() {
-  startLevel(0);
+  startLevel(levelState.currentIndex || 0);
 }
 
 function openInstructions(fromState) {
@@ -2142,9 +2142,16 @@ function bindEvents() {
   document.getElementById('pauseMenuBtn')?.addEventListener('click', () => setState(GameState.TITLE));
 
   document.getElementById('hudResetBtn')?.addEventListener('click', () => {
-    resetPigmentPuzzle(true);
-    resetRatioChallenge();
+    startLevel(levelState.currentIndex);
   });
+
+  for (const chip of document.querySelectorAll('.level-chip')) {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('.level-chip').forEach((c) => c.classList.remove('active'));
+      chip.classList.add('active');
+      levelState.currentIndex = Number(chip.dataset.level || 0);
+    });
+  }
 
   document.getElementById('skipGuideBtn')?.addEventListener('click', skipLevel1Guide);
 
@@ -2327,9 +2334,8 @@ function bindEvents() {
     } else if (code === 'Digit4' && !event.repeat) {
       setPigment(3, true);
     } else if (code === 'KeyR' && !event.repeat) {
-      resetPigmentPuzzle(true);
-      resetRatioChallenge();
-    } else if ((code === 'KeyF' || code === 'Enter') && !event.repeat) {
+      startLevel(levelState.currentIndex);
+    } else if (code === 'KeyF' || code === 'Enter') {
       const nearby = findNearestInteractableNode();
       if (nearby) {
         interactWithNode(nearby, true);

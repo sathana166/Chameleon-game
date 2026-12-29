@@ -179,6 +179,39 @@ body {
   pointer-events: auto;
 }
 
+.level-select-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8cqi;
+  pointer-events: auto;
+}
+
+.level-chip {
+  appearance: none;
+  padding: 0.45cqi 1.1cqi;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: clamp(9px, 1.2cqi, 12px);
+  color: var(--ink);
+  background: rgba(255, 250, 232, 0.9);
+  border: 0.22cqi solid var(--ink);
+  border-radius: 999px;
+  box-shadow: 0 0.24cqi 0 var(--ink);
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.level-chip:hover {
+  transform: translateY(-0.14cqi);
+  background: #ffffff;
+}
+
+.level-chip.active {
+  color: #ffffff;
+  background: linear-gradient(180deg, #ff70b8 0%, #d93f93 100%);
+  text-shadow: 0 0.12cqi 0 var(--ink);
+}
+
 /* Chunky 2D Cartoon Buttons */
 .cartoon-btn {
   appearance: none;
